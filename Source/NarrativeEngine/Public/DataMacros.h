@@ -15,7 +15,7 @@ static TArray<TSoftObjectPtr<T>> GetLoadedAssets()                              
 	TArray<TSoftObjectPtr<T>> LoadedAssets;                                                                                 					\
 	for (const FAssetData& Data : AssetData)                                                                                                    \
 	{                                                                                                                                           \
-		T* LoadedObject = Cast<T>(Data.GetSoftObjectPath().TryLoad());                                                       \
+		T* LoadedObject = Cast<T>(Data.GetSoftObjectPath().ResolveObject());                                                 \
 		TSoftObjectPtr<T> LoadedAsset(LoadedObject);                                                                          \
 		if (!LoadedAsset.IsValid())                                                                                                             \
 		{                                                                                                                                       \
@@ -39,7 +39,7 @@ operator int() const                                                            
 	int i = 0;                                                                                                                                  \
 	for (const FAssetData& FoundAsset : GetAssetData())                                                                                         \
 	{                                                                                                                                           \
-		TSoftObjectPtr<T> FoundT = Cast<T>(FoundAsset.GetSoftObjectPath().TryLoad());															\
+		TSoftObjectPtr<T> FoundT(FoundAsset.GetSoftObjectPath());                                                                                  \
 		if (this == FoundT.Get())																												\
 		{                                                                                                                                       \
 			return i;                                                                                                                           \

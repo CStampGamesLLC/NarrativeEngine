@@ -2,6 +2,7 @@
 
 #include "NarrativeSubsystem.h"
 #include "NarrativeStoreSubsystem.h"
+#include "Engine/StreamableManager.h"
 
 #if WITH_EDITOR
 #include "Engine/World.h"
@@ -50,6 +51,7 @@ static TArray<UClass*> NarrativeAssetTypes()
 
 void UNarrativeDataSubsystem::RegisterNarrativeAssets(FAssetRegistryModule& AssetRegistryModule)
 {
+	TArray<FSoftObjectPath> Paths;
 	for (UClass* Type : NarrativeAssetTypes())
 	{
 		TArray<FAssetData> FoundAssets;
@@ -57,10 +59,25 @@ void UNarrativeDataSubsystem::RegisterNarrativeAssets(FAssetRegistryModule& Asse
 		for (const FAssetData& FoundAsset : FoundAssets)
 		{
 			NarrativeAssetData.Add(GetTypeHash(Type), FoundAsset);
-			// Eagerly load and pin: TSoftObjectPtr returned by TryLoad has no other
-			// owner, so we must root it here or GC will collect the asset.
-			PinAsset(Cast<UNarrativeDataAsset>(FoundAsset.GetSoftObjectPath().TryLoad()));
+			Paths.AddUnique(FoundAsset.GetSoftObjectPath());
 		}
+	}
+	if (Paths.IsEmpty())
+	{
+		return;
+	}
+
+	// Engine subsystem startup precedes the global Asset Manager. World initialization needs the full
+	// catalog, so wait here for this batch and pin it before gameplay can query it.
+	FStreamableManager StartupLoader;
+	const TSharedPtr<FStreamableHandle> Batch = StartupLoader.RequestAsyncLoad(Paths);
+	if (Batch)
+	{
+		Batch->WaitUntilComplete();
+	}
+	for (const FSoftObjectPath& Path : Paths)
+	{
+		PinAsset(Cast<UNarrativeDataAsset>(Path.ResolveObject()));
 	}
 }
 
