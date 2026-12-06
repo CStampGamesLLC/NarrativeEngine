@@ -581,6 +581,10 @@ ENarrativeOutcomePolicy UNarrativeDialogDef::GetOutcomePolicy() const
 	{
 		return ENarrativeOutcomePolicy::Duel;
 	}
+	if (HasTagUnder(AbilityTags, TEXT("Dialog.Mechanic.Quest")))
+	{
+		return ENarrativeOutcomePolicy::Quest;
+	}
 	if (HasTagUnder(AbilityTags, TEXT("Dialog.Mechanic.EndDialog")))
 	{
 		return ENarrativeOutcomePolicy::Farewell;

@@ -36,7 +36,7 @@ UENUM(BlueprintType)
 enum class ENarrativeOutcomePolicy : uint8
 {
 	/** From the card's mechanic tag: GiveItem a gift, Recruit a recruit, RequestItem an item request, Duel a duel, EndDuel a
-	 * duel called off, EndDialog a farewell, else a line. */
+	 * duel called off, Quest a quest handed over, EndDialog a farewell, else a line. */
 	Auto,
 	/** The line carries the deed, as every card without a mechanic does. */
 	Line,
@@ -58,6 +58,12 @@ enum class ENarrativeOutcomePolicy : uint8
 	Duel,
 	/** Calls off the duel the speaker or the addressee is fighting. The line carries its own J like any line. */
 	EndDuel,
+	/**
+	 * Hands the addressee a quest: the subject the card's {Quest...} wild card names. Legal only while the addressee could
+	 * take one it names (not already on it, its narrative requirements met). The addressee registers it as the line lands;
+	 * the line carries its own J like any line.
+	 */
+	Quest,
 };
 
 /**
