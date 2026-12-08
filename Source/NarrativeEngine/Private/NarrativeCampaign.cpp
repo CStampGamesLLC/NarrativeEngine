@@ -250,6 +250,33 @@ void FNarrativeCampaign::RecordOffer(const FNarrativeEntityId& Speaker, const FN
 	}
 }
 
+TOptional<double> FNarrativeCampaign::ReadAffinityGain(const FNarrativeEntityId& Observer, const FNarrativeEntityId& Subject, int32 Lines) const
+{
+	const FNarrativeDialogPairState* Pair = DialogPairs.Find(MakeTuple(Observer, Subject));
+	const FNarrativeRelation* Relation = FindRelation(Observer, Subject);
+	if (!Pair || !Relation || Lines < 1 || Lines > Pair->LineAffinities.Num())
+	{
+		return TOptional<double>();
+	}
+	return Relation->Affinity - Pair->LineAffinities[Pair->LineAffinities.Num() - Lines];
+}
+
+void FNarrativeCampaign::RecordLineAffinity(const FNarrativeEntityId& Observer, const FNarrativeEntityId& Subject)
+{
+	// Only a decided relation has an affinity to measure from: an undecided one reads 0, which no line put there.
+	const FNarrativeRelation* Relation = FindRelation(Observer, Subject);
+	if (!Relation || !Relation->bDecided)
+	{
+		return;
+	}
+	TArray<double>& History = DialogPairs.FindOrAdd(MakeTuple(Observer, Subject)).LineAffinities;
+	History.Add(Relation->Affinity);
+	if (History.Num() > FNarrativeDialogPairState::MaxLineAffinities)
+	{
+		History.RemoveAt(0, History.Num() - FNarrativeDialogPairState::MaxLineAffinities);
+	}
+}
+
 bool FNarrativeCampaign::AdvanceBeat(double Seconds, FString* OutHeldBy, const FNarrativeBeatContext* Beat)
 {
 	// A beat never seals past a hold (TDD Pattern 27): a producer that still owes a tick stops it, and says so.
@@ -780,6 +807,15 @@ void FNarrativeCampaign::ApplyWorldConsequences(int64 Tick, const FNarrativeEven
 
 	switch (Fact.Kind)
 	{
+	case ENarrativeEventKind::Line:
+		// Before the line is valued or decided on: each side's affinity as the line found it (Affinity Gained reads these).
+		if (Fact.Target.IsValid() && Fact.Target != Fact.Instigator)
+		{
+			RecordLineAffinity(Fact.Instigator, Fact.Target);
+			RecordLineAffinity(Fact.Target, Fact.Instigator);
+		}
+		break;
+
 	case ENarrativeEventKind::Encounter:
 		{
 			// A meeting: each side with a mind forms its first impression of the other. Optional, unless pinned.
@@ -1580,6 +1616,9 @@ uint32 FNarrativeCampaign::ComputeStateHash(bool bIncludeClockDebt) const
 				}
 				Archive << Names;
 			}
+			// Affinity Gained reads these: two campaigns that differ here would legalize different cards.
+			TArray<double> LineAffinities = Pair.LineAffinities;
+			Archive << LineAffinities;
 		}
 	}
 

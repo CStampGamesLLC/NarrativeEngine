@@ -90,6 +90,16 @@ struct NARRATIVEENGINE_API FNarrativeDialogPairState
 
 	/* The families shown in each recent offer, oldest first. Verbs and Silence never enter. */
 	TArray<TArray<FName>> RecentOffers;
+
+	/* Lines a history keeps: the most a requirement may look back. */
+	static constexpr int32 MaxLineAffinities = 16;
+
+	/*
+	 * Read with the pair as (observer, subject): the observer's committed affinity toward the subject as each line between
+	 * the two (either way, never Silence) committed, before the line was valued, oldest first. Lines before the observer's
+	 * first decision about the subject leave no entry.
+	 */
+	TArray<double> LineAffinities;
 };
 
 /**
@@ -265,6 +275,13 @@ public:
 	/** n_g: how many of the pair's last Window offers held Family (TDD Pattern 10). */
 	int32 CountRecentOffers(const FNarrativeEntityId& Speaker, const FNarrativeEntityId& Addressee, FName Family, int32 Window) const;
 
+	/**
+	 * How far Observer's committed affinity toward Subject moved over the last Lines lines between the two (either way):
+	 * now, minus where it stood before the earliest of them. Unset when fewer lines than that have passed since the
+	 * observer first decided about the subject, or when Lines exceeds what a history keeps. Never draws or advances time.
+	 */
+	TOptional<double> ReadAffinityGain(const FNarrativeEntityId& Observer, const FNarrativeEntityId& Subject, int32 Lines) const;
+
 	/** A hand was shown: its non-verb families enter the pair's novelty memory. A Think is a new offer and enters again. */
 	void RecordOffer(const FNarrativeEntityId& Speaker, const FNarrativeEntityId& Addressee, const TArray<FName>& Families);
 
@@ -401,6 +418,8 @@ private:
 	void CommitTick(int64 Tick, int32& InOutDecisions);
 	void CommitLayer(int64 Tick, TArrayView<FNarrativeEvent> Facts);
 	void ApplyWorldConsequences(int64 Tick, const FNarrativeEvent& Fact);
+	/** A line between Observer and Subject committed: Observer's committed affinity toward Subject enters the pair's history. */
+	void RecordLineAffinity(const FNarrativeEntityId& Observer, const FNarrativeEntityId& Subject);
 	void RunDecisions(int64 Tick, int32& InOutDecisions);
 	void Decide(FNarrativeMind& Mind, FNarrativeRelation& Relation, int64 Tick);
 

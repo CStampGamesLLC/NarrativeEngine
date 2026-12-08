@@ -4,6 +4,7 @@
 #include "GameplayTagContainer.h"
 #include "NarrativeCoreData.h"
 #include "NarrativeMask.h"
+#include "NarrativeRequirement.h"
 #include "NarrativeStaticData.generated.h"
 
 class UArchetypeDef;
@@ -403,6 +404,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Legality", meta = (ClampMin = "0", Units = "s"))
 	float Cooldown = 0.f;
 
+	/**
+	 * What must hold for the speaker to say this card now (TDD Pattern 8, check 9), judged with the speaker as holder,
+	 * the addressee as counterpart and the speaker's party as whose state counts. Any FNarrativeRequirement: the quest
+	 * vocabulary (Skill Level, Quest Status, Party Member...) and dialog's own (Affinity Gained). Empty: no requirement.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Legality", meta = (ExcludeBaseStruct))
+	TArray<TInstancedStruct<FNarrativeRequirement>> Requirements;
+
 	/** Which record carries a mechanic card's value (TDD Pattern 11). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Legality")
 	ENarrativeOutcomePolicy OutcomePolicy = ENarrativeOutcomePolicy::Auto;
@@ -415,6 +424,10 @@ public:
 
 	/** Whether the card may be said to this kind of addressee. */
 	bool AllowsTarget(ENarrativeDialogTarget Target) const { return (TargetTypes & static_cast<int32>(Target)) != 0; }
+
+#if WITH_EDITOR
+	virtual EDataValidationResult IsDataValid(FDataValidationContext& Context) const override;
+#endif
 
 	/** Bumped whenever any card loads, unloads or is edited: the dealer's cached catalog rebuilds on a change (TDD §9). */
 	static uint32 GetCatalogRevision() { return CatalogRevision; }

@@ -8,7 +8,8 @@
 namespace
 {
 	/* 2 (P1): the party record and the checkpoint id. 1 still loads, with the party left for the game to install. */
-	constexpr int32 CheckpointVersion = 2;
+	/* 3: dialog pairs carry their line affinities. */
+	constexpr int32 CheckpointVersion = 3;
 	constexpr int32 MaxRecords = 1000000;
 	struct FCheckpointReader : FMemoryReader
 	{
@@ -161,13 +162,17 @@ void FNarrativeCampaign::SerializeCheckpoint(FArchive& Ar)
 			Ar << Speaker.Guid << Addressee.Guid;
 			auto& Pair = DialogPairs.FindOrAdd({Speaker, Addressee});
 			Ar << Pair.Opportunities << Pair.RecentOffers;
+			if (Version >= 3)
+			{
+				Ar << Pair.LineAffinities;
+			}
 		}
 	}
 	else
 	{
 		for (auto& Entry : DialogPairs)
 		{
-			Ar << Entry.Key.Key.Guid << Entry.Key.Value.Guid << Entry.Value.Opportunities << Entry.Value.RecentOffers;
+			Ar << Entry.Key.Key.Guid << Entry.Key.Value.Guid << Entry.Value.Opportunities << Entry.Value.RecentOffers << Entry.Value.LineAffinities;
 		}
 	}
 

@@ -6,6 +6,7 @@
 
 #if WITH_EDITOR
 #include "Engine/World.h"
+#include "Misc/DataValidation.h"
 #endif
 
 static TAutoConsoleVariable<float> CVarNarrativeTelosStrength(
@@ -548,6 +549,20 @@ namespace
 		return false;
 	}
 }
+
+#if WITH_EDITOR
+EDataValidationResult UNarrativeDialogDef::IsDataValid(FDataValidationContext& Context) const
+{
+	EDataValidationResult Result = Super::IsDataValid(Context);
+	const uint32 ErrorsBefore = Context.GetNumErrors();
+	NarrativeRequirements::ValidateJudgedNow(Requirements, Context, TEXT("Requirements"));
+	if (Context.GetNumErrors() > ErrorsBefore)
+	{
+		Result = EDataValidationResult::Invalid;
+	}
+	return Result;
+}
+#endif
 
 bool UNarrativeDialogDef::IsMechanic() const
 {
