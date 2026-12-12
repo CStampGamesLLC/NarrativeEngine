@@ -115,6 +115,11 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintType)
 	TSoftObjectPtr<UTexture2D> Icon;
 
+	/** What this trait means and the mechanics and items it relates to. Shown as a tooltip on the character
+	 * menu's calling bar; empty means the bar shows none. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta = (MultiLine = "true"))
+	FText Description;
+
 	UPROPERTY(EditAnywhere, BlueprintType)
 	TArray<TSoftObjectPtr<UNarrativeBasisVector>> SubComponents;
 
