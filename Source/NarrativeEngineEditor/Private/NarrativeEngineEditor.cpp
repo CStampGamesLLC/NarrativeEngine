@@ -7,6 +7,8 @@
 #include "VectorNDCustomization.h"
 #include "Framework/Docking/TabManager.h"
 #include "SNarrativeSpaceEditor.h"
+#include "ContentBrowserMenuContexts.h"
+#include "NarrativeSpaceNavigation.h"
 #include "ToolMenus.h"
 #include "Widgets/Docking/SDockTab.h"
 #include "WorkspaceMenuStructure.h"
@@ -32,6 +34,18 @@ void FNarrativeEngineEditorModule::StartupModule()
 			Menu->FindOrAddSection("NarrativeEngine").AddMenuEntry("NarrativeSpace",
 				LOCTEXT("OpenNarrativeSpace", "Narrative Space"), LOCTEXT("OpenNarrativeSpaceTip", "Open the narrative space asset editor."),
 				FSlateIcon(), FUIAction(FExecuteAction::CreateLambda([] { FGlobalTabmanager::Get()->TryInvokeTab(FName("NarrativeSpace")); })));
+			// Right-click a narrative data asset: go to its point in the space.
+			if (UToolMenu* AssetMenu = UToolMenus::Get()->ExtendMenu("ContentBrowser.AssetContextMenu"))
+			{
+				AssetMenu->FindOrAddSection("CommonAssetActions").AddDynamicEntry("ShowInNarrativeSpace",
+					FNewToolMenuSectionDelegate::CreateLambda([](FToolMenuSection& Section)
+					{
+						if (const UContentBrowserAssetContextMenuContext* Context = Section.FindContext<UContentBrowserAssetContextMenuContext>())
+						{
+							NarrativeSpaceNavigation::AddMenuEntry(Section, Context->SelectedAssets);
+						}
+					}));
+			}
 		}));
 	}
 	FModuleManager::LoadModuleChecked<FPropertyEditorModule>("PropertyEditor").RegisterCustomPropertyTypeLayout(

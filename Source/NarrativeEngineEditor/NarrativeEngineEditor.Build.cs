@@ -1,4 +1,4 @@
-﻿using UnrealBuildTool;
+using UnrealBuildTool;
 
 public class NarrativeEngineEditor : ModuleRules
 {
@@ -32,7 +32,8 @@ public class NarrativeEngineEditor : ModuleRules
                 "AssetRegistry",
                 "AssetTools",
                 "GameplayTags",
-                "Json"
+                "Json",
+                "ContentBrowser" // UContentBrowserAssetContextMenuContext: Show in Narrative Space
             }
         );
 
