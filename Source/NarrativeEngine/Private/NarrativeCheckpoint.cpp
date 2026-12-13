@@ -9,7 +9,8 @@ namespace
 {
 	/* 2 (P1): the party record and the checkpoint id. 1 still loads, with the party left for the game to install. */
 	/* 3: dialog pairs carry their line affinities. */
-	constexpr int32 CheckpointVersion = 3;
+	/* 4 (B0): roots and their accounts. 3 and earlier load with none. */
+	constexpr int32 CheckpointVersion = 4;
 	constexpr int32 MaxRecords = 1000000;
 	struct FCheckpointReader : FMemoryReader
 	{
@@ -185,6 +186,44 @@ void FNarrativeCampaign::SerializeCheckpoint(FArchive& Ar)
 	{
 		Party = FNarrativePartyRecord();
 	}
+
+	// Remembered deeds and who knows them (TDD §7 Root). The holder index is derived, rebuilt by the import.
+	if (Version >= 4)
+	{
+		const int32 RootCount = Count(Ar, Roots.Num());
+		if (Ar.IsLoading())
+		{
+			Roots.Reset();
+			for (int32 I = 0; I < RootCount && !Ar.IsError(); ++I)
+			{
+				uint64 RootId = 0;
+				FNarrativeRoot Root;
+				Ar << RootId;
+				Record(Ar, Root);
+				if (RootId == 0 || RootId != Root.RootId || Roots.Contains(RootId))
+				{
+					Ar.SetError();
+					break;
+				}
+				Roots.Add(RootId, MoveTemp(Root));
+			}
+		}
+		else
+		{
+			TArray<uint64> RootIds;
+			Roots.GetKeys(RootIds);
+			RootIds.Sort();
+			for (uint64 RootId : RootIds)
+			{
+				Ar << RootId;
+				Record(Ar, Roots.FindChecked(RootId));
+			}
+		}
+	}
+	else if (Ar.IsLoading())
+	{
+		Roots.Reset();
+	}
 }
 
 bool FNarrativeCampaign::ExportCheckpoint(TArray<uint8>& Bytes, uint64* OutCheckpointId) const
@@ -279,6 +318,19 @@ bool FNarrativeCampaign::ImportCheckpoint(const TArray<uint8>& Bytes, FString& E
 			return false;
 		}
 	}
+	for (const auto& Pair : Candidate.Roots)
+	{
+		for (const FNarrativeAccount& Account : Pair.Value.Accounts)
+		{
+			const bool bKnownHolder = Candidate.Entities.Contains(Account.Holder);
+			const bool bFiniteConfidence = FMath::IsFinite(Account.Confidence);
+			if (!bKnownHolder || !bFiniteConfidence)
+			{
+				Error = TEXT("Campaign checkpoint holds a root with an invalid account.");
+				return false;
+			}
+		}
+	}
 	for (const auto& Tick : Candidate.Ingress)
 	{
 		for (const auto& Event : Tick.Value)
@@ -302,6 +354,8 @@ bool FNarrativeCampaign::ImportCheckpoint(const TArray<uint8>& Bytes, FString& E
 	Completions = MoveTemp(Candidate.Completions);
 	RecentEvents = MoveTemp(Candidate.RecentEvents);
 	DialogPairs = MoveTemp(Candidate.DialogPairs);
+	Roots = MoveTemp(Candidate.Roots);
+	RebuildRootIndex();
 	Party = MoveTemp(Candidate.Party);
 	PartyNotices.Reset();
 	DuelNotices.Reset();

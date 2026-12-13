@@ -6,6 +6,7 @@
 #include "NarrativeIds.h"
 #include "NarrativeMind.h"
 #include "NarrativeParty.h"
+#include "NarrativeRoot.h"
 
 class UNarrativeEntityDef;
 
@@ -74,6 +75,9 @@ struct NARRATIVEENGINE_API FNarrativeCampaignStats
 	/* Conversation beats advanced (TDD Pattern 27), and beats refused because a producer still held a tick. */
 	int64 Beats = 0;
 	int64 HeldBeats = 0;
+	/* Roots refused because the store held MaxRoots, and accounts refused because their holder held MaxRootsPerHolder. */
+	int32 RefusedRoots = 0;
+	int32 RefusedAccounts = 0;
 };
 
 /**
@@ -117,6 +121,9 @@ class NARRATIVEENGINE_API FNarrativeCampaign
 public:
 	static constexpr uint64 DefaultSeed = 20260929;
 	static constexpr int32 MaxRecentEvents = 64;
+	/* Candidate budgets (TDD §9): past them new roots and accounts are refused, deterministically and logged. */
+	static constexpr int32 MaxRoots = 4096;
+	static constexpr int32 MaxRootsPerHolder = 512;
 
 	explicit FNarrativeCampaign(uint64 Seed = DefaultSeed);
 
@@ -263,6 +270,21 @@ public:
 	{
 		return bPumping;
 	}
+#pragma endregion
+
+#pragma region Roots
+	/**
+	 * Whether a committed fact is remembered as a root (TDD B0, D13): a completed death, gift or departure, whatever
+	 * its strength. Per-swing attacks aren't; their death is.
+	 */
+	static bool FormsRoot(const FNarrativeEvent& Fact);
+
+	/** Every root, by its deed's event id. */
+	const TMap<uint64, FNarrativeRoot>& GetRoots() const { return Roots; }
+	const FNarrativeRoot* FindRoot(uint64 RootId) const { return Roots.Find(RootId); }
+
+	/** The roots Holder has an account of, oldest first (formed tick, then id). Empty when none. Never creates anything. */
+	TConstArrayView<uint64> GetHeldRoots(const FNarrativeEntityId& Holder) const;
 #pragma endregion
 
 #pragma region Dialog
@@ -418,6 +440,12 @@ private:
 	void CommitTick(int64 Tick, int32& InOutDecisions);
 	void CommitLayer(int64 Tick, TArrayView<FNarrativeEvent> Facts);
 	void ApplyWorldConsequences(int64 Tick, const FNarrativeEvent& Fact);
+	/** Remembers Fact as a root, with an account for each living mind that took part in it or perceived it. */
+	void FormRoot(int64 Tick, const FNarrativeEvent& Fact);
+	/** Adds RootId to Holder's index, keeping it oldest first. */
+	void IndexHeldRoot(const FNarrativeEntityId& Holder, uint64 RootId);
+	/** RootsByHolder from Roots: after a load. */
+	void RebuildRootIndex();
 	/** A line between Observer and Subject committed: Observer's committed affinity toward Subject enters the pair's history. */
 	void RecordLineAffinity(const FNarrativeEntityId& Observer, const FNarrativeEntityId& Subject);
 	void RunDecisions(int64 Tick, int32& InOutDecisions);
@@ -513,4 +541,9 @@ private:
 	const FNarrativeBeatContext* CurrentBeat = nullptr;
 
 	TMap<TTuple<FNarrativeEntityId, FNarrativeEntityId>, FNarrativeDialogPairState> DialogPairs;
+
+	/* Remembered deeds (TDD §7 Root), by event id: authoritative, saved and hashed. */
+	TMap<uint64, FNarrativeRoot> Roots;
+	/* Derived from Roots, never saved: each holder's root ids, oldest first, so a legality check reads only its speaker's. */
+	TMap<FNarrativeEntityId, TArray<uint64>> RootsByHolder;
 };
