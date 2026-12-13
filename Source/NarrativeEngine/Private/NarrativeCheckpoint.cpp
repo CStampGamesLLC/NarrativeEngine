@@ -10,7 +10,8 @@ namespace
 	/* 2 (P1): the party record and the checkpoint id. 1 still loads, with the party left for the game to install. */
 	/* 3: dialog pairs carry their line affinities. */
 	/* 4 (B0): roots and their accounts. 3 and earlier load with none. */
-	constexpr int32 CheckpointVersion = 4;
+	/* 5: dialog pairs carry the once-per-addressee cards said. */
+	constexpr int32 CheckpointVersion = 5;
 	constexpr int32 MaxRecords = 1000000;
 	struct FCheckpointReader : FMemoryReader
 	{
@@ -167,6 +168,10 @@ void FNarrativeCampaign::SerializeCheckpoint(FArchive& Ar)
 			{
 				Ar << Pair.LineAffinities;
 			}
+			if (Version >= 5)
+			{
+				Ar << Pair.SpentCards;
+			}
 		}
 	}
 	else
@@ -174,6 +179,7 @@ void FNarrativeCampaign::SerializeCheckpoint(FArchive& Ar)
 		for (auto& Entry : DialogPairs)
 		{
 			Ar << Entry.Key.Key.Guid << Entry.Key.Value.Guid << Entry.Value.Opportunities << Entry.Value.RecentOffers << Entry.Value.LineAffinities;
+			Ar << Entry.Value.SpentCards;
 		}
 	}
 
@@ -200,11 +206,16 @@ void FNarrativeCampaign::SerializeCheckpoint(FArchive& Ar)
 				FNarrativeRoot Root;
 				Ar << RootId;
 				Record(Ar, Root);
-				if (RootId == 0 || RootId != Root.RootId || Roots.Contains(RootId))
+				// A root is keyed by its own deed's id, once.
+				const bool bUnnamed = RootId == 0;
+				const bool bMismatched = RootId != Root.RootId;
+				const bool bRepeated = Roots.Contains(RootId);
+				if (bUnnamed || bMismatched || bRepeated)
 				{
 					Ar.SetError();
 					break;
 				}
+
 				Roots.Add(RootId, MoveTemp(Root));
 			}
 		}

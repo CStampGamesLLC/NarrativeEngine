@@ -222,6 +222,7 @@ bool FNarrativeCampaign::FormsRoot(const FNarrativeEvent& Fact)
 	{
 		return false;
 	}
+
 	switch (Fact.Kind)
 	{
 	case ENarrativeEventKind::Death:
@@ -240,7 +241,58 @@ TConstArrayView<uint64> FNarrativeCampaign::GetHeldRoots(const FNarrativeEntityI
 	{
 		return TConstArrayView<uint64>();
 	}
-	return *Held;
+
+	return TConstArrayView<uint64>(*Held);
+}
+
+bool FNarrativeCampaign::IsProtectedDeed(const FNarrativeEvent& Fact, int64 Tick) const
+{
+	// Done by or to a party member: the roster's own history.
+	const bool bByMember = IsPartyMember(Fact.Instigator);
+	const bool bToMember = IsPartyMember(Fact.Target);
+	if (bByMember || bToMember)
+	{
+		return true;
+	}
+
+	// Done by someone a witness is pinned to (a threat, a fellow member).
+	for (const FNarrativeRecipient& Recipient : Fact.Recipients)
+	{
+		const FNarrativeMind* Mind = Minds.Find(Recipient.Id);
+		if (!Mind)
+		{
+			continue;
+		}
+
+		if (Mind->IsPinned(Fact.Instigator, Tick))
+		{
+			return true;
+		}
+	}
+
+	return false;
+}
+
+bool FNarrativeCampaign::IsProtectedFor(const FNarrativeMind& Mind, const FNarrativeEvent& Fact, int64 Tick) const
+{
+	// Done to them, or by or to someone they are pinned to.
+	if (Fact.Target == Mind.Observer)
+	{
+		return true;
+	}
+
+	if (Mind.IsPinned(Fact.Instigator, Tick))
+	{
+		return true;
+	}
+
+	const bool bHasTarget = Fact.Target.IsValid();
+	if (!bHasTarget)
+	{
+		return false;
+	}
+
+	return Mind.IsPinned(Fact.Target, Tick);
 }
 
 void FNarrativeCampaign::FormRoot(int64 Tick, const FNarrativeEvent& Fact)
@@ -249,11 +301,18 @@ void FNarrativeCampaign::FormRoot(int64 Tick, const FNarrativeEvent& Fact)
 	{
 		return;
 	}
-	if (Roots.Num() >= MaxRoots)
+
+	// Past the budget only a protected deed is kept (TDD §9): nothing is dropped, new optional roots are refused.
+	const bool bStoreFull = Roots.Num() >= RootBudget;
+	if (bStoreFull)
 	{
-		++Stats.RefusedRoots;
-		UE_LOG(LogNarrativeTrace, Warning, TEXT("[%lld] Fact %llu (%s) forms no root: the store already holds %d."), Tick, Fact.EventId, *Fact.Label, MaxRoots);
-		return;
+		const bool bProtected = IsProtectedDeed(Fact, Tick);
+		if (!bProtected)
+		{
+			++Stats.RefusedRoots;
+			UE_LOG(LogNarrativeTrace, Warning, TEXT("[%lld] Fact %llu (%s) forms no root: the store already holds %d."), Tick, Fact.EventId, *Fact.Label, RootBudget);
+			return;
+		}
 	}
 
 	FNarrativeRoot Root;
@@ -274,68 +333,86 @@ void FNarrativeCampaign::FormRoot(int64 Tick, const FNarrativeEvent& Fact)
 	Payload.Label = Fact.Label;
 
 	// An unblamed death names its victim as the instigator: no one answers for it.
-	const bool bUnblamedDeath = Fact.Kind == ENarrativeEventKind::Death && (!Fact.Target.IsValid() || Fact.Target == Fact.Instigator);
+	const bool bDeath = Fact.Kind == ENarrativeEventKind::Death;
+	const bool bHasTarget = Fact.Target.IsValid();
+	const bool bVictimIsInstigator = !bHasTarget || Fact.Target == Fact.Instigator;
+	const bool bUnblamedDeath = bDeath && bVictimIsInstigator;
 	if (!bUnblamedDeath)
 	{
 		Payload.Doer = Fact.Instigator;
 	}
 
-	const double TargetMass = Fact.Target.IsValid() ? FMath::Max(1.0, static_cast<double>(Fact.TargetMass)) : 1.0;
-	Root.Salience = static_cast<float>(FMath::Abs(Fact.Strength) * TargetMass);
-
-	// Who knows it: whoever took part, and whoever perceived it. Empty recipients mean the participants alone.
-	TArray<FNarrativeRecipient, TInlineAllocator<8>> Knowers;
-	auto AddKnower = [&Knowers](const FNarrativeEntityId& Id, ENarrativeChannel Channel, float Weight)
+	// As the commit weighs it: the target's frozen mass, never below 1; 1 with no target.
+	double TargetMass = 1.0;
+	if (bHasTarget)
 	{
-		if (!Id.IsValid())
-		{
-			return;
-		}
-		const bool bKnown = Knowers.ContainsByPredicate([&Id](const FNarrativeRecipient& Existing) { return Existing.Id == Id; });
-		if (bKnown)
-		{
-			return;
-		}
-		FNarrativeRecipient& Knower = Knowers.AddDefaulted_GetRef();
-		Knower.Id = Id;
-		Knower.Channel = Channel;
-		Knower.EvidenceWeight = Weight;
-	};
+		const double FrozenMass = static_cast<double>(Fact.TargetMass);
+		TargetMass = FMath::Max(1.0, FrozenMass);
+	}
+
+	const double Strength = FMath::Abs(static_cast<double>(Fact.Strength));
+	Root.Salience = static_cast<float>(Strength * TargetMass);
+
+	// Who knows it: whoever perceived it, as the producer recorded them, then the doer, who knows what they did.
+	// Empty recipients mean the participants alone.
+	TArray<FNarrativeRecipient, TInlineAllocator<8>> Knowers;
 	for (const FNarrativeRecipient& Recipient : Fact.Recipients)
 	{
-		AddKnower(Recipient.Id, Recipient.Channel, Recipient.EvidenceWeight);
+		AddKnower(Knowers, Recipient);
 	}
-	// The doer knows what they did, whether or not a producer listed them.
-	AddKnower(Fact.Instigator, ENarrativeChannel::Participant, 1.f);
+
+	FNarrativeRecipient Doer;
+	Doer.Id = Fact.Instigator;
+	Doer.Channel = ENarrativeChannel::Participant;
+	AddKnower(Knowers, Doer);
 	if (Fact.Recipients.IsEmpty())
 	{
-		AddKnower(Fact.Target, ENarrativeChannel::Addressed, 1.f);
+		FNarrativeRecipient Target;
+		Target.Id = Fact.Target;
+		Target.Channel = ENarrativeChannel::Addressed;
+		AddKnower(Knowers, Target);
 	}
 
 	for (const FNarrativeRecipient& Knower : Knowers)
 	{
 		// Only a living mind keeps an account: not an object, and not the dead (a death's victim is dead by now).
-		if (!Minds.Contains(Knower.Id))
+		const FNarrativeMind* Mind = Minds.Find(Knower.Id);
+		if (!Mind)
 		{
 			continue;
 		}
+
 		const FNarrativeEntityRecord* Record = Entities.Find(Knower.Id);
 		if (!Record || Record->LifeState == ENarrativeLifeState::Dead)
 		{
 			continue;
 		}
+
+		// Past their budget a holder keeps only what touches someone they are pinned to.
 		const TArray<uint64>* Held = RootsByHolder.Find(Knower.Id);
-		if (Held && Held->Num() >= MaxRootsPerHolder)
+		const int32 HeldCount = Held ? Held->Num() : 0;
+		const bool bHolderFull = HeldCount >= RootsPerHolderBudget;
+		if (bHolderFull)
 		{
-			++Stats.RefusedAccounts;
-			UE_LOG(LogNarrativeTrace, Warning, TEXT("[%lld] %s keeps no account of '%s': they already hold %d."), Tick, *Knower.Id.ToShortString(), *Fact.Label, MaxRootsPerHolder);
-			continue;
+			const bool bProtected = IsProtectedFor(*Mind, Fact, Tick);
+			if (!bProtected)
+			{
+				++Stats.RefusedAccounts;
+				UE_LOG(LogNarrativeTrace, Warning, TEXT("[%lld] %s keeps no account of '%s': they already hold %d."), Tick, *Knower.Id.ToShortString(), *Fact.Label, RootsPerHolderBudget);
+				continue;
+			}
 		}
 
 		FNarrativeAccount& Account = Root.Accounts.AddDefaulted_GetRef();
 		Account.Holder = Knower.Id;
-		Account.BelievedDoer = Payload.Doer;
-		Account.Confidence = FMath::Clamp(Knower.EvidenceWeight, 0.f, 1.f);
+		// One who saw only what was done, not who did it, can't name the doer.
+		if (Knower.bPerceivedDoer)
+		{
+			Account.BelievedDoer = Payload.Doer;
+		}
+
+		const float Confidence = FMath::Clamp(Knower.EvidenceWeight, 0.f, 1.f);
+		Account.Confidence = Confidence;
 		Account.Source = ENarrativeAccountSource::Perceived;
 		Account.Channel = Knower.Channel;
 		Account.Hops = 0;
@@ -348,7 +425,11 @@ void FNarrativeCampaign::FormRoot(int64 Tick, const FNarrativeEvent& Fact)
 	{
 		return;
 	}
-	Root.Accounts.Sort([](const FNarrativeAccount& A, const FNarrativeAccount& B) { return A.Holder < B.Holder; });
+
+	Root.Accounts.Sort([](const FNarrativeAccount& A, const FNarrativeAccount& B)
+	{
+		return A.Holder < B.Holder;
+	});
 
 	const uint64 RootId = Root.RootId;
 	UE_LOG(LogNarrativeTrace, Verbose, TEXT("[%lld] Root %llu '%s' formed: %d holders, salience %.2f."), Tick, RootId, *Fact.Label, Root.Accounts.Num(), Root.Salience);
@@ -359,6 +440,25 @@ void FNarrativeCampaign::FormRoot(int64 Tick, const FNarrativeEvent& Fact)
 	}
 }
 
+void FNarrativeCampaign::AddKnower(TArray<FNarrativeRecipient, TInlineAllocator<8>>& Knowers, const FNarrativeRecipient& Candidate)
+{
+	if (!Candidate.Id.IsValid())
+	{
+		return;
+	}
+
+	const bool bListed = Knowers.ContainsByPredicate([&Candidate](const FNarrativeRecipient& Existing)
+	{
+		return Existing.Id == Candidate.Id;
+	});
+	if (bListed)
+	{
+		return;
+	}
+
+	Knowers.Add(Candidate);
+}
+
 void FNarrativeCampaign::IndexHeldRoot(const FNarrativeEntityId& Holder, uint64 RootId)
 {
 	const FNarrativeRoot* Root = Roots.Find(RootId);
@@ -366,6 +466,7 @@ void FNarrativeCampaign::IndexHeldRoot(const FNarrativeEntityId& Holder, uint64 
 	{
 		return;
 	}
+
 	TArray<uint64>& Held = RootsByHolder.FindOrAdd(Holder);
 	if (Held.Contains(RootId))
 	{
@@ -373,23 +474,38 @@ void FNarrativeCampaign::IndexHeldRoot(const FNarrativeEntityId& Holder, uint64 
 	}
 
 	// Oldest first: by the tick it formed, then by id. A fresh index and one rebuilt after a load agree, whatever order
-	// the roots of one tick formed in.
-	auto Precedes = [this, Root, RootId](uint64 Other)
-	{
-		const FNarrativeRoot* OtherRoot = Roots.Find(Other);
-		const int64 OtherFormed = OtherRoot ? OtherRoot->FormedTick : 0;
-		if (Root->FormedTick != OtherFormed)
-		{
-			return Root->FormedTick < OtherFormed;
-		}
-		return RootId < Other;
-	};
+	// the roots of one tick formed in. Walk back from the newest while the one before is newer than this root.
 	int32 Index = Held.Num();
-	while (Index > 0 && Precedes(Held[Index - 1]))
+	while (Index > 0)
 	{
+		const uint64 Previous = Held[Index - 1];
+		const bool bGoesBefore = IsHeldBefore(*Root, Previous);
+		if (!bGoesBefore)
+		{
+			break;
+		}
+
 		--Index;
 	}
+
 	Held.Insert(RootId, Index);
+}
+
+bool FNarrativeCampaign::IsHeldBefore(const FNarrativeRoot& Root, uint64 OtherId) const
+{
+	const FNarrativeRoot* Other = Roots.Find(OtherId);
+	int64 OtherFormed = 0;
+	if (Other)
+	{
+		OtherFormed = Other->FormedTick;
+	}
+
+	if (Root.FormedTick != OtherFormed)
+	{
+		return Root.FormedTick < OtherFormed;
+	}
+
+	return Root.RootId < OtherId;
 }
 
 void FNarrativeCampaign::RebuildRootIndex()
@@ -434,6 +550,36 @@ int32 FNarrativeCampaign::CountRecentOffers(const FNarrativeEntityId& Speaker, c
 		Count += Pair->RecentOffers[Index].Contains(Family) ? 1 : 0;
 	}
 	return Count;
+}
+
+void FNarrativeCampaign::MarkCardSpent(const FNarrativeEntityId& Speaker, const FNarrativeEntityId& Addressee, FName Card)
+{
+	// A card is said by someone, to someone: without both there is no pair to remember it in.
+	if (!Speaker.IsValid() || !Addressee.IsValid())
+	{
+		return;
+	}
+
+	if (Card.IsNone())
+	{
+		return;
+	}
+
+	const TTuple<FNarrativeEntityId, FNarrativeEntityId> PairKey = MakeTuple(Speaker, Addressee);
+	FNarrativeDialogPairState& Pair = DialogPairs.FindOrAdd(PairKey);
+	Pair.SpentCards.AddUnique(Card);
+}
+
+bool FNarrativeCampaign::IsCardSpent(const FNarrativeEntityId& Speaker, const FNarrativeEntityId& Addressee, FName Card) const
+{
+	const TTuple<FNarrativeEntityId, FNarrativeEntityId> PairKey = MakeTuple(Speaker, Addressee);
+	const FNarrativeDialogPairState* Pair = DialogPairs.Find(PairKey);
+	if (!Pair)
+	{
+		return false;
+	}
+
+	return Pair->SpentCards.Contains(Card);
 }
 
 void FNarrativeCampaign::RecordOffer(const FNarrativeEntityId& Speaker, const FNarrativeEntityId& Addressee, const TArray<FName>& Families)
@@ -1821,6 +1967,14 @@ uint32 FNarrativeCampaign::ComputeStateHash(bool bIncludeClockDebt) const
 			// Affinity Gained reads these: two campaigns that differ here would legalize different cards.
 			TArray<double> LineAffinities = Pair.LineAffinities;
 			Archive << LineAffinities;
+			// Once-per-addressee cards said: two campaigns that differ here legalize different cards.
+			TArray<FString> Spent;
+			for (const FName& Card : Pair.SpentCards)
+			{
+				Spent.Add(Card.ToString());
+			}
+			Spent.Sort();
+			Archive << Spent;
 		}
 	}
 

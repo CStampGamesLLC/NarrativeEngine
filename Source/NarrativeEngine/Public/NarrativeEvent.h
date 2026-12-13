@@ -85,6 +85,13 @@ struct NARRATIVEENGINE_API FNarrativeRecipient
 	/* Addressed 1, overheard 0.5 (candidate). */
 	UPROPERTY()
 	float EvidenceWeight = 1.f;
+
+	/*
+	 * Whether they saw who did it, not only what was done: a witness who saw only the wreck knows something happened
+	 * but can't name the doer (TDD B0, an account's believed doer). True unless the producer knows otherwise.
+	 */
+	UPROPERTY()
+	bool bPerceivedDoer = true;
 };
 
 /**

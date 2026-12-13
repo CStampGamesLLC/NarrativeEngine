@@ -51,6 +51,16 @@ struct NARRATIVEENGINE_API FNarrativeStore
 	 * show registers again from its definition, as it did at BeginPlay.
 	 */
 	void Reset(uint64 Seed);
+
+	/**
+	 * Loads a checkpoint into the campaign (FNarrativeCampaign::ImportCheckpoint), then registers every bound view the
+	 * save doesn't hold: an entity added to the world since the save was written, such as a prop newly given one.
+	 * Saved records are kept as they were.
+	 */
+	bool ImportCheckpoint(const TArray<uint8>& Bytes, FString& Error, uint64 ExpectedCheckpointId = 0);
+
+	/** Registers, from its definition, each bound view whose entity the campaign doesn't hold. Returns how many. */
+	int32 RegisterUnknownViews();
 };
 
 /**

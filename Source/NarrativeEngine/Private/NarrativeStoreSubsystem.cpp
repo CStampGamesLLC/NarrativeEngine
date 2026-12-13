@@ -70,22 +70,69 @@ void FNarrativeViewRegistry::Reset()
 void FNarrativeStore::Reset(uint64 Seed)
 {
 	Campaign.Reset(Seed);
+	const int32 Registered = RegisterUnknownViews();
+	UE_LOG(LogNarrativeTrace, Log, TEXT("Campaign reset from seed %llu; %d bound views registered again."), Seed, Registered);
+	OnReset.Broadcast();
+}
 
+bool FNarrativeStore::ImportCheckpoint(const TArray<uint8>& Bytes, FString& Error, uint64 ExpectedCheckpointId)
+{
+	const bool bImported = Campaign.ImportCheckpoint(Bytes, Error, ExpectedCheckpointId);
+	if (!bImported)
+	{
+		return false;
+	}
+
+	// A save older than an entity (a prop given a narrative entity since) doesn't hold it, though its view is bound.
+	const int32 Registered = RegisterUnknownViews();
+	if (Registered > 0)
+	{
+		UE_LOG(LogNarrativeTrace, Log, TEXT("Checkpoint loaded; %d bound views the save didn't know were registered."), Registered);
+	}
+
+	return true;
+}
+
+int32 FNarrativeStore::RegisterUnknownViews()
+{
 	// In id order, so the same views make the same campaign however the registry was filled.
 	TArray<FNarrativeEntityId> Bound;
 	Views.GetViews().GetKeys(Bound);
 	Bound.Sort();
+
+	int32 Registered = 0;
 	for (const FNarrativeEntityId& Id : Bound)
 	{
-		const AActor* View = Views.FindView(Id);
-		const UNarrativeEntityComponent* Entity = IsValid(View) ? View->FindComponentByClass<UNarrativeEntityComponent>() : nullptr;
-		if (const UNarrativeEntityDef* Def = IsValid(Entity) ? Entity->EntityDef.Get() : nullptr)
+		// Known already: a saved record is kept exactly as saved.
+		const FNarrativeEntityRecord* Known = Campaign.FindEntity(Id);
+		if (Known)
 		{
-			Campaign.RegisterEntity(Id, *Def);
+			continue;
 		}
+
+		const AActor* View = Views.FindView(Id);
+		if (!IsValid(View))
+		{
+			continue;
+		}
+
+		const UNarrativeEntityComponent* Entity = View->FindComponentByClass<UNarrativeEntityComponent>();
+		if (!IsValid(Entity))
+		{
+			continue;
+		}
+
+		const UNarrativeEntityDef* Def = Entity->EntityDef.Get();
+		if (!Def)
+		{
+			continue;
+		}
+
+		Campaign.RegisterEntity(Id, *Def);
+		++Registered;
 	}
-	UE_LOG(LogNarrativeTrace, Log, TEXT("Campaign reset from seed %llu; %d bound views registered again."), Seed, Bound.Num());
-	OnReset.Broadcast();
+
+	return Registered;
 }
 
 void UNarrativeStoreSubsystem::ResetStore(const UObject* WorldContext, uint64 Seed)

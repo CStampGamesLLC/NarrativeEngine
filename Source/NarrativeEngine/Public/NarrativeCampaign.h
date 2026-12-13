@@ -104,6 +104,9 @@ struct NARRATIVEENGINE_API FNarrativeDialogPairState
 	 * first decision about the subject leave no entry.
 	 */
 	TArray<double> LineAffinities;
+
+	/* The once-per-addressee cards (UNarrativeDialogDef::bOncePerAddressee) the speaker has said to the addressee, by asset path. */
+	TArray<FName> SpentCards;
 };
 
 /**
@@ -121,9 +124,9 @@ class NARRATIVEENGINE_API FNarrativeCampaign
 public:
 	static constexpr uint64 DefaultSeed = 20260929;
 	static constexpr int32 MaxRecentEvents = 64;
-	/* Candidate budgets (TDD §9): past them new roots and accounts are refused, deterministically and logged. */
-	static constexpr int32 MaxRoots = 4096;
-	static constexpr int32 MaxRootsPerHolder = 512;
+	/* Candidate budgets (TDD §9): past them new optional roots and accounts are refused, deterministically and logged. */
+	static constexpr int32 DefaultRootBudget = 4096;
+	static constexpr int32 DefaultRootsPerHolderBudget = 512;
 
 	explicit FNarrativeCampaign(uint64 Seed = DefaultSeed);
 
@@ -285,6 +288,16 @@ public:
 
 	/** The roots Holder has an account of, oldest first (formed tick, then id). Empty when none. Never creates anything. */
 	TConstArrayView<uint64> GetHeldRoots(const FNarrativeEntityId& Holder) const;
+
+	/**
+	 * How many roots the store keeps, and accounts each holder keeps, before refusing optional ones. A protected deed
+	 * (by or to a party member, or by someone a witness is pinned to) is kept past either. Configuration, not truth.
+	 */
+	void SetRootBudgets(int32 InRootBudget, int32 InRootsPerHolderBudget)
+	{
+		RootBudget = FMath::Max(0, InRootBudget);
+		RootsPerHolderBudget = FMath::Max(0, InRootsPerHolderBudget);
+	}
 #pragma endregion
 
 #pragma region Dialog
@@ -303,6 +316,12 @@ public:
 	 * observer first decided about the subject, or when Lines exceeds what a history keeps. Never draws or advances time.
 	 */
 	TOptional<double> ReadAffinityGain(const FNarrativeEntityId& Observer, const FNarrativeEntityId& Subject, int32 Lines) const;
+
+	/** Speaker said Card, a once-per-addressee card, to Addressee: never again to them. Card is the card's asset path. */
+	void MarkCardSpent(const FNarrativeEntityId& Speaker, const FNarrativeEntityId& Addressee, FName Card);
+
+	/** Whether Speaker has said once-per-addressee Card to Addressee. Never creates anything. */
+	bool IsCardSpent(const FNarrativeEntityId& Speaker, const FNarrativeEntityId& Addressee, FName Card) const;
 
 	/** A hand was shown: its non-mechanic families enter the pair's novelty memory. A Think is a new offer and enters again. */
 	void RecordOffer(const FNarrativeEntityId& Speaker, const FNarrativeEntityId& Addressee, const TArray<FName>& Families);
@@ -442,8 +461,16 @@ private:
 	void ApplyWorldConsequences(int64 Tick, const FNarrativeEvent& Fact);
 	/** Remembers Fact as a root, with an account for each living mind that took part in it or perceived it. */
 	void FormRoot(int64 Tick, const FNarrativeEvent& Fact);
+	/** Adds Candidate to Knowers unless they are unset or listed already. */
+	static void AddKnower(TArray<FNarrativeRecipient, TInlineAllocator<8>>& Knowers, const FNarrativeRecipient& Candidate);
+	/** Whether Fact is kept past the store's root budget: by or to a party member, or by someone a witness is pinned to. */
+	bool IsProtectedDeed(const FNarrativeEvent& Fact, int64 Tick) const;
+	/** Whether Mind keeps an account of Fact past its own budget: done to them, or by or to someone they are pinned to. */
+	bool IsProtectedFor(const FNarrativeMind& Mind, const FNarrativeEvent& Fact, int64 Tick) const;
 	/** Adds RootId to Holder's index, keeping it oldest first. */
 	void IndexHeldRoot(const FNarrativeEntityId& Holder, uint64 RootId);
+	/** Whether Root goes before the root OtherId in a holder's index: formed earlier, or in the same tick with a lower id. */
+	bool IsHeldBefore(const FNarrativeRoot& Root, uint64 OtherId) const;
 	/** RootsByHolder from Roots: after a load. */
 	void RebuildRootIndex();
 	/** A line between Observer and Subject committed: Observer's committed affinity toward Subject enters the pair's history. */
@@ -546,4 +573,7 @@ private:
 	TMap<uint64, FNarrativeRoot> Roots;
 	/* Derived from Roots, never saved: each holder's root ids, oldest first, so a legality check reads only its speaker's. */
 	TMap<FNarrativeEntityId, TArray<uint64>> RootsByHolder;
+	/* Configuration, not truth (SetRootBudgets). */
+	int32 RootBudget = DefaultRootBudget;
+	int32 RootsPerHolderBudget = DefaultRootsPerHolderBudget;
 };

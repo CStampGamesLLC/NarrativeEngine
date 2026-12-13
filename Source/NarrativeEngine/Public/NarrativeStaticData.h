@@ -405,6 +405,13 @@ public:
 	float Cooldown = 0.f;
 
 	/**
+	 * Said once to each addressee, then never again to them (Pattern 8, check 6): "You destroyed my cart??" Kept in the
+	 * campaign per speaker and addressee, so it survives a save.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Legality")
+	bool bOncePerAddressee = false;
+
+	/**
 	 * What must hold for the speaker to say this card now (TDD Pattern 8, check 9), judged with the speaker as holder,
 	 * the addressee as counterpart and the speaker's party as whose state counts. Any FNarrativeRequirement: the quest
 	 * vocabulary (Skill Level, Quest Status, Party Member...) and dialog's own (Affinity Gained). Empty: no requirement.
