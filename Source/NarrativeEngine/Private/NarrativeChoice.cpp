@@ -59,7 +59,7 @@ namespace NarrativeChoice
 		switch (Kind)
 		{
 		case EDealSlotKind::Reply: return TEXT("reply");
-		case EDealSlotKind::Verb: return TEXT("verb");
+		case EDealSlotKind::Mechanic: return TEXT("mechanic");
 		case EDealSlotKind::ReservedWarm: return TEXT("reserved warm");
 		case EDealSlotKind::ReservedProvoke: return TEXT("reserved provoke");
 		default: return TEXT("draw");
@@ -446,25 +446,25 @@ namespace NarrativeChoice
 		}
 
 		TArray<TArray<double>> HandDirections;
-		TArray<FDealSlot> Verbs;
+		TArray<FDealSlot> Mechanics;
 
-		// 2. Verbs: each legal mechanic family, shown with its favourite wording. No lanes; they leave the pool (D7).
-		if (Sheet.bVerbs)
+		// 2. Mechanics: each legal mechanic family, shown with its favourite wording. No lanes; they leave the pool (D7).
+		if (Sheet.bMechanics)
 		{
 			for (int32 Index = 0; Index < Pool.Num();)
 			{
 				const int32 Rank = Pool[Index];
 				const FOfferFamily* Family = Meta(Rank);
-				if (!Family || !Family->bVerb)
+				if (!Family || !Family->bMechanic)
 				{
 					++Index;
 					continue;
 				}
-				FDealSlot& Verb = Verbs.AddDefaulted_GetRef();
-				Verb.Kind = EDealSlotKind::Verb;
-				Verb.FamilyRank = Rank;
-				Verb.Phrasing = LeadPhrasing(Phrasings, Evaluation.Families[Rank], Verb.PhrasingIndex);
-				HandDirections.Add(DirectionOf(Verb.Phrasing));
+				FDealSlot& Mechanic = Mechanics.AddDefaulted_GetRef();
+				Mechanic.Kind = EDealSlotKind::Mechanic;
+				Mechanic.FamilyRank = Rank;
+				Mechanic.Phrasing = LeadPhrasing(Phrasings, Evaluation.Families[Rank], Mechanic.PhrasingIndex);
+				HandDirections.Add(DirectionOf(Mechanic.Phrasing));
 				Pool.RemoveAt(Index);
 			}
 		}
@@ -583,7 +583,7 @@ namespace NarrativeChoice
 			for (const FFamilyScore& Family : Evaluation.Families)
 			{
 				const FOfferFamily* FamilyMeta = Families.Find(Family.Family);
-				if (Sheet.bVerbs && FamilyMeta && FamilyMeta->bVerb)
+				if (Sheet.bMechanics && FamilyMeta && FamilyMeta->bMechanic)
 				{
 					continue;
 				}
@@ -607,7 +607,7 @@ namespace NarrativeChoice
 			Out.ShortCause = Worst ? Worst->Key : TEXT("pool exhausted");
 		}
 
-		Out.Slots = MoveTemp(Verbs);
+		Out.Slots = MoveTemp(Mechanics);
 		Out.Slots.Append(MoveTemp(Cards));
 		return Out;
 	}

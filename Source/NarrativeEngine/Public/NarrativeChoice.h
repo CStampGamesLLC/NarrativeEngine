@@ -19,7 +19,7 @@
  * input: an illegal phrasing is scored for the record but never enters its family's weight, and a
  * family with no legal phrasing is out of the partition altogether. Two policies deal from one
  * evaluation (Pattern 10): Choice (Reply, and Deal for the Choice hand) and the Offer (a party
- * member's hand: verbs, reserved slots, novelty and directional repulsion).
+ * member's hand: mechanics, reserved slots, novelty and directional repulsion).
  */
 namespace NarrativeChoice
 {
@@ -176,7 +176,7 @@ namespace NarrativeChoice
 		/** A speaker's own choice: a reply or a bark. */
 		Reply,
 		/** A legal mechanic family, always offered outside the four (D7). */
-		Verb,
+		Mechanic,
 		/** The best legal warming family (h = +1, J > 0). */
 		ReservedWarm,
 		/** The best legal provoking family (h = -1, J > 0). */
@@ -190,7 +190,7 @@ namespace NarrativeChoice
 	{
 		EDealSlotKind Kind = EDealSlotKind::Draw;
 
-		/** The fill-order slot whose lanes (2s, 2s + 1) its rolls used; INDEX_NONE for a verb, which rolls nothing. */
+		/** The fill-order slot whose lanes (2s, 2s + 1) its rolls used; INDEX_NONE for a mechanic, which rolls nothing. */
 		int32 LaneSlot = INDEX_NONE;
 
 		/** Index into FEvaluation::Families; Families[FamilyRank].Family names the idea. INDEX_NONE when a reply rolled silence. */
@@ -229,7 +229,7 @@ namespace NarrativeChoice
 	struct FOfferSheet
 	{
 		int32 HandSize = 4;
-		bool bVerbs = true;
+		bool bMechanics = true;
 		bool bReservedSlots = true;
 		/** Spec §5.2's directional repulsion between the cards of one hand. */
 		bool bRepulsion = true;
@@ -240,11 +240,11 @@ namespace NarrativeChoice
 		/** ν: each recent offer of a family multiplies its draw weight by this. 1 turns novelty off. */
 		double NoveltyDiscount = 0.5;
 
-		/** τ = ν = 1, no verbs, no reserved slots, no repulsion: today's Choice hand. */
+		/** τ = ν = 1, no mechanics, no reserved slots, no repulsion: today's Choice hand. */
 		static FOfferSheet ChoiceHand()
 		{
 			FOfferSheet Sheet;
-			Sheet.bVerbs = false;
+			Sheet.bMechanics = false;
 			Sheet.bReservedSlots = false;
 			Sheet.bRepulsion = false;
 			Sheet.NoveltyDiscount = 1.0;
@@ -255,8 +255,8 @@ namespace NarrativeChoice
 	/** What the Offer needs to know of each family beyond the evaluation, indexed by FPhrasing::Family. */
 	struct FOfferFamily
 	{
-		/** A mechanic family: dealt as a verb when the sheet has verbs. */
-		bool bVerb = false;
+		/** A mechanic family: dealt apart, outside the four, when the sheet has mechanics. */
+		bool bMechanic = false;
 
 		/** +1 warming, -1 provoking: every legal phrasing has J > 0 and this h. 0 for neither or mixed (never reserved). */
 		int32 Sign = 0;
@@ -271,7 +271,7 @@ namespace NarrativeChoice
 	/** One Offer, slot by slot, with what kept it short. */
 	struct FOfferResult
 	{
-		/** Verbs first, then the four in fill order (warm, provoke, draws). */
+		/** Mechanics first, then the four in fill order (warm, provoke, draws). */
 		TArray<FDealSlot> Slots;
 
 		/** r'_g per family rank (FEvaluation::Families order): ln w̄_g + n_g ln ν. -inf for a family out of the pool. */
@@ -280,14 +280,14 @@ namespace NarrativeChoice
 		/** Empty when the four filled; else what kept them short: "legality", "repertoire", "reach", "below silence" or "pool exhausted". */
 		FString ShortCause;
 
-		int32 NumVerbs() const { return Slots.FilterByPredicate([](const FDealSlot& Slot) { return Slot.Kind == EDealSlotKind::Verb; }).Num(); }
+		int32 NumMechanics() const { return Slots.FilterByPredicate([](const FDealSlot& Slot) { return Slot.Kind == EDealSlotKind::Mechanic; }).Num(); }
 	};
 
 	/** The legality check numbered 1 in Pattern 8's chain: a family the speaker's repertoire doesn't grant. */
 	constexpr uint8 RepertoireCheck = 1;
 
 	/**
-	 * A party member's hand (Pattern 10), in the contract's order: score, verbs, novelty, reserved slots, draws.
+	 * A party member's hand (Pattern 10), in the contract's order: score, mechanics, novelty, reserved slots, draws.
 	 * Families indexes FOfferFamily by FPhrasing::Family. Phrasings supplies the repulsion directions. Uniform(Lane)
 	 * draws as Deal's does: lanes 2s and 2s + 1 for fill-order slot s, where the warm slot is 0, the provoke slot 1
 	 * and draws start at 2 (at 0 when the sheet has no reserved slots, so the reduction case keeps Deal's lanes).

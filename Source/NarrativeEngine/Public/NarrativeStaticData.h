@@ -419,7 +419,7 @@ public:
 	/** The policy in force: Auto read from the mechanic tags. */
 	ENarrativeOutcomePolicy GetOutcomePolicy() const;
 
-	/** A mechanic card: one of its ability tags is a Dialog.Mechanic tag. Its family needs a grant (D3) and is offered as a verb (D7). */
+	/** A mechanic card: one of its ability tags is a Dialog.Mechanic tag. Its family needs a grant (D3) and is offered outside the four (D7). */
 	bool IsMechanic() const;
 
 	/** Whether the card may be said to this kind of addressee. */

@@ -88,7 +88,7 @@ struct NARRATIVEENGINE_API FNarrativeDialogPairState
 
 	uint64 Opportunities = 0;
 
-	/* The families shown in each recent offer, oldest first. Verbs and Silence never enter. */
+	/* The families shown in each recent offer, oldest first. Mechanics and Silence never enter. */
 	TArray<TArray<FName>> RecentOffers;
 
 	/* Lines a history keeps: the most a requirement may look back. */
@@ -282,7 +282,7 @@ public:
 	 */
 	TOptional<double> ReadAffinityGain(const FNarrativeEntityId& Observer, const FNarrativeEntityId& Subject, int32 Lines) const;
 
-	/** A hand was shown: its non-verb families enter the pair's novelty memory. A Think is a new offer and enters again. */
+	/** A hand was shown: its non-mechanic families enter the pair's novelty memory. A Think is a new offer and enters again. */
 	void RecordOffer(const FNarrativeEntityId& Speaker, const FNarrativeEntityId& Addressee, const TArray<FName>& Families);
 
 	const TMap<TTuple<FNarrativeEntityId, FNarrativeEntityId>, FNarrativeDialogPairState>& GetDialogPairs() const { return DialogPairs; }

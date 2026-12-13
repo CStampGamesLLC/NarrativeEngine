@@ -27,7 +27,7 @@
  * target is monotone, and each piece is bisected on its own. The nearest crossing wins; with none, the closest value.
  * Probabilities are probed incrementally: only the moved card's family is rescored per step.
  *
- * Probabilities here are the Choice rule's baseline P(y) and P(g). The Offer (verbs, reserved slots, novelty,
+ * Probabilities here are the Choice rule's baseline P(y) and P(g). The Offer (mechanics, reserved slots, novelty,
  * repulsion) deals from them but is not re-run.
  *
  * Pure numerics like NarrativeChoice; the Dialog Choice Debugger draws and applies the answer.
