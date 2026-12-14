@@ -1,5 +1,6 @@
 #include "NarrativeCampaign.h"
 
+#include "Algo/BinarySearch.h"
 #include "NarrativeMath.h"
 #include "NarrativeRng.h"
 #include "NarrativeStaticData.h"
@@ -273,26 +274,127 @@ bool FNarrativeCampaign::IsProtectedDeed(const FNarrativeEvent& Fact, int64 Tick
 	return false;
 }
 
-bool FNarrativeCampaign::IsProtectedFor(const FNarrativeMind& Mind, const FNarrativeEvent& Fact, int64 Tick) const
+bool FNarrativeCampaign::IsProtectedFor(const FNarrativeMind& Mind, const FNarrativeEntityId& Instigator, const FNarrativeEntityId& Target, int64 Tick) const
 {
 	// Done to them, or by or to someone they are pinned to.
-	if (Fact.Target == Mind.Observer)
+	if (Target == Mind.Observer)
 	{
 		return true;
 	}
 
-	if (Mind.IsPinned(Fact.Instigator, Tick))
+	if (Mind.IsPinned(Instigator, Tick))
 	{
 		return true;
 	}
 
-	const bool bHasTarget = Fact.Target.IsValid();
+	const bool bHasTarget = Target.IsValid();
 	if (!bHasTarget)
 	{
 		return false;
 	}
 
-	return Mind.IsPinned(Fact.Target, Tick);
+	return Mind.IsPinned(Target, Tick);
+}
+
+bool FNarrativeCampaign::HasAccountRoom(const FNarrativeMind& Mind, const FNarrativeEntityId& Instigator, const FNarrativeEntityId& Target, int64 Tick) const
+{
+	const TArray<uint64>* Held = RootsByHolder.Find(Mind.Observer);
+	const int32 HeldCount = Held ? Held->Num() : 0;
+	const bool bHolderFull = HeldCount >= RootsPerHolderBudget;
+	if (!bHolderFull)
+	{
+		return true;
+	}
+
+	// Past their budget a holder keeps only what touches someone they are pinned to.
+	return IsProtectedFor(Mind, Instigator, Target, Tick);
+}
+
+int32 FNarrativeCampaign::DiscoverAftermath(const FNarrativeEntityId& Holder, const FNarrativeEntityId& Target, float Confidence)
+{
+	if (!Holder.IsValid() || !Target.IsValid())
+	{
+		return 0;
+	}
+
+	// Only a living mind learns anything.
+	const FNarrativeMind* Mind = Minds.Find(Holder);
+	if (!Mind)
+	{
+		return 0;
+	}
+
+	const FNarrativeEntityRecord* Record = Entities.Find(Holder);
+	if (!Record || Record->LifeState == ENarrativeLifeState::Dead)
+	{
+		return 0;
+	}
+
+	// The deaths of Target they hold no account of, oldest first, so a budget that fills part way keeps the same ones
+	// whatever order the store iterates in.
+	TArray<uint64, TInlineAllocator<4>> Unknown;
+	for (const TPair<uint64, FNarrativeRoot>& Pair : Roots)
+	{
+		const FNarrativeRootPayload& Payload = Pair.Value.Payload;
+		const bool bDeathOfTarget = Payload.Kind == ENarrativeEventKind::Death && Payload.Target == Target;
+		if (!bDeathOfTarget)
+		{
+			continue;
+		}
+
+		const bool bKnown = Pair.Value.FindAccount(Holder) != nullptr;
+		if (bKnown)
+		{
+			continue;
+		}
+
+		Unknown.Add(Pair.Key);
+	}
+
+	if (Unknown.IsEmpty())
+	{
+		return 0;
+	}
+
+	Unknown.Sort();
+
+	const int64 Tick = Clock.GetHorizon();
+	const float ClampedConfidence = FMath::Clamp(Confidence, 0.f, 1.f);
+	int32 Formed = 0;
+	for (const uint64 RootId : Unknown)
+	{
+		FNarrativeRoot& Root = Roots.FindChecked(RootId);
+		const FNarrativeRootPayload& Payload = Root.Payload;
+		const bool bRoom = HasAccountRoom(*Mind, Payload.Instigator, Payload.Target, Tick);
+		if (!bRoom)
+		{
+			++Stats.RefusedAccounts;
+			UE_LOG(LogNarrativeTrace, Warning, TEXT("[%lld] %s keeps no account of '%s' from its aftermath: they already hold %d."), Tick, *Holder.ToShortString(), *Payload.Label, RootsPerHolderBudget);
+			continue;
+		}
+
+		// What is left shows what was done, never who did it.
+		FNarrativeAccount Account;
+		Account.Holder = Holder;
+		Account.Confidence = ClampedConfidence;
+		Account.Source = ENarrativeAccountSource::Perceived;
+		Account.Channel = ENarrativeChannel::Overheard;
+		Account.Hops = 0;
+		Account.LearnedTick = Tick;
+		Account.RevisedTick = Tick;
+
+		const int32 Index = Algo::LowerBoundBy(Root.Accounts, Holder, [](const FNarrativeAccount& Existing)
+		{
+			return Existing.Holder;
+		});
+		Root.Accounts.Insert(MoveTemp(Account), Index);
+		IndexHeldRoot(Holder, RootId);
+		++Formed;
+
+		UE_LOG(LogNarrativeTrace, Verbose, TEXT("[%lld] %s comes upon the aftermath of '%s' (root %llu)."), Tick, *Holder.ToShortString(), *Payload.Label, RootId);
+	}
+
+	return Formed;
 }
 
 void FNarrativeCampaign::FormRoot(int64 Tick, const FNarrativeEvent& Fact)
@@ -388,19 +490,12 @@ void FNarrativeCampaign::FormRoot(int64 Tick, const FNarrativeEvent& Fact)
 			continue;
 		}
 
-		// Past their budget a holder keeps only what touches someone they are pinned to.
-		const TArray<uint64>* Held = RootsByHolder.Find(Knower.Id);
-		const int32 HeldCount = Held ? Held->Num() : 0;
-		const bool bHolderFull = HeldCount >= RootsPerHolderBudget;
-		if (bHolderFull)
+		const bool bRoom = HasAccountRoom(*Mind, Fact.Instigator, Fact.Target, Tick);
+		if (!bRoom)
 		{
-			const bool bProtected = IsProtectedFor(*Mind, Fact, Tick);
-			if (!bProtected)
-			{
-				++Stats.RefusedAccounts;
-				UE_LOG(LogNarrativeTrace, Warning, TEXT("[%lld] %s keeps no account of '%s': they already hold %d."), Tick, *Knower.Id.ToShortString(), *Fact.Label, RootsPerHolderBudget);
-				continue;
-			}
+			++Stats.RefusedAccounts;
+			UE_LOG(LogNarrativeTrace, Warning, TEXT("[%lld] %s keeps no account of '%s': they already hold %d."), Tick, *Knower.Id.ToShortString(), *Fact.Label, RootsPerHolderBudget);
+			continue;
 		}
 
 		FNarrativeAccount& Account = Root.Accounts.AddDefaulted_GetRef();

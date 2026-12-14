@@ -290,6 +290,14 @@ public:
 	TConstArrayView<uint64> GetHeldRoots(const FNarrativeEntityId& Holder) const;
 
 	/**
+	 * Holder comes upon what is left of Target: they learn of each remembered death of Target they hold no account of,
+	 * as a witness who saw what was done but not who did it (no believed doer, Perceived, Overheard, at Confidence).
+	 * Only a living mind learns, and only within its account budget (protected deeds past it). Never revises an
+	 * account they already hold. Returns how many accounts it formed.
+	 */
+	int32 DiscoverAftermath(const FNarrativeEntityId& Holder, const FNarrativeEntityId& Target, float Confidence);
+
+	/**
 	 * How many roots the store keeps, and accounts each holder keeps, before refusing optional ones. A protected deed
 	 * (by or to a party member, or by someone a witness is pinned to) is kept past either. Configuration, not truth.
 	 */
@@ -465,8 +473,10 @@ private:
 	static void AddKnower(TArray<FNarrativeRecipient, TInlineAllocator<8>>& Knowers, const FNarrativeRecipient& Candidate);
 	/** Whether Fact is kept past the store's root budget: by or to a party member, or by someone a witness is pinned to. */
 	bool IsProtectedDeed(const FNarrativeEvent& Fact, int64 Tick) const;
-	/** Whether Mind keeps an account of Fact past its own budget: done to them, or by or to someone they are pinned to. */
-	bool IsProtectedFor(const FNarrativeMind& Mind, const FNarrativeEvent& Fact, int64 Tick) const;
+	/** Whether Mind keeps an account of a deed past its own budget: done to them, or by or to someone they are pinned to. */
+	bool IsProtectedFor(const FNarrativeMind& Mind, const FNarrativeEntityId& Instigator, const FNarrativeEntityId& Target, int64 Tick) const;
+	/** Whether Holder may keep one more account of a deed: under their budget, or the deed is protected for them. */
+	bool HasAccountRoom(const FNarrativeMind& Mind, const FNarrativeEntityId& Instigator, const FNarrativeEntityId& Target, int64 Tick) const;
 	/** Adds RootId to Holder's index, keeping it oldest first. */
 	void IndexHeldRoot(const FNarrativeEntityId& Holder, uint64 RootId);
 	/** Whether Root goes before the root OtherId in a holder's index: formed earlier, or in the same tick with a lower id. */
