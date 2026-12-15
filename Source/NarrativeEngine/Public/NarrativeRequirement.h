@@ -12,6 +12,9 @@ class UWorld;
  * Whom a narrative requirement is judged for. The holder is whose requirement it is: a quest's receiver, a dialog card's
  * speaker. The counterpart is the other side of the exchange: the quest's giver, the card's addressee (null when talking
  * to oneself). The party is whose state and deeds count: the holder's party, or the holder alone.
+ *
+ * Progress may be personal (a quest without shared progress, a lesson for the leader): Party is then the holder alone,
+ * and Company keeps the holder's whole party for requirements about the party itself (who is in it, its quest books).
  */
 struct NARRATIVEENGINE_API FNarrativeRequirementContext
 {
@@ -19,9 +22,15 @@ struct NARRATIVEENGINE_API FNarrativeRequirementContext
 	TWeakObjectPtr<AActor> Counterpart;
 	TArray<TWeakObjectPtr<AActor>> Party;
 
+	/** The holder's whole party when Party is narrowed to the holder. Empty: Party is the whole party. */
+	TArray<TWeakObjectPtr<AActor>> Company;
+
 	UWorld* GetWorld() const;
 
 	bool IsMember(const AActor* Actor) const;
+
+	/** This context with Party widened to the whole party (Company): for requirements about the party itself. */
+	FNarrativeRequirementContext AsCompany() const;
 
 	/** Calls Fn(AActor&) for each party member still in play. */
 	template <typename FnType>

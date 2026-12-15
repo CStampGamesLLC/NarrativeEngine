@@ -25,6 +25,17 @@ bool FNarrativeRequirementContext::IsMember(const AActor* Actor) const
 	return Actor && Party.ContainsByPredicate([Actor](const TWeakObjectPtr<AActor>& Member) { return Member.Get() == Actor; });
 }
 
+FNarrativeRequirementContext FNarrativeRequirementContext::AsCompany() const
+{
+	FNarrativeRequirementContext Whole = *this;
+	if (!Company.IsEmpty())
+	{
+		Whole.Party = Company;
+	}
+
+	return Whole;
+}
+
 namespace NarrativeRequirements
 {
 	bool AllMet(TConstArrayView<TInstancedStruct<FNarrativeRequirement>> Requirements, const FNarrativeRequirementContext& Context, const FNarrativeRequirement** OutFailed)
