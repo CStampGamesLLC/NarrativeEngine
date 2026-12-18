@@ -1742,6 +1742,19 @@ void FNarrativeCampaign::FlushNotifications()
 #pragma endregion
 
 #pragma region Reads
+NarrativeChoice::FParams FNarrativeCampaign::ChoiceParams(const FNarrativeEntityId& Speaker) const
+{
+	NarrativeChoice::FParams Params;
+	const FNarrativeMind* Mind = Minds.Find(Speaker);
+	if (!Mind)
+	{
+		return Params;
+	}
+
+	Params.Eta = FMath::Max(0.0, static_cast<double>(Mind->Sheet.Attentiveness));
+	return Params;
+}
+
 FNarrativeRelationSnapshot FNarrativeCampaign::ReadRelation(const FNarrativeEntityId& Observer, const FNarrativeEntityId& Subject) const
 {
 	FNarrativeRelationSnapshot Snapshot;

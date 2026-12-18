@@ -166,6 +166,7 @@ namespace NarrativeLints
 			{TEXT("RequestItem"), TEXT("Dialog.Family.Item.Request")},
 			{TEXT("Duel"), TEXT("Dialog.Family.Duel")},
 			{TEXT("EndDuel"), TEXT("Dialog.Family.Duel.Yield")},
+			{TEXT("Reason"), TEXT("Dialog.Family.Reason")},
 		};
 		for (const FGameplayTag& Tag : Card.AbilityTags)
 		{

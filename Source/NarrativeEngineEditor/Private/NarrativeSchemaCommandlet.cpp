@@ -124,6 +124,13 @@ namespace
 			Mind.Loyalty = FCString::Atof(**LoyaltyArg);
 		}
 
+		// Attentiveness (η) shapes choice probabilities: a profile that calibrated it carries it, one that didn't leaves it.
+		double Eta = 0.0;
+		if ((*Profile)->TryGetNumberField(TEXT("eta"), Eta))
+		{
+			Mind.Attentiveness = static_cast<float>(Eta);
+		}
+
 		double Theta = 0.0;
 		if ((*Sheet)->TryGetNumberField(TEXT("theta_join"), Theta))
 		{
@@ -217,6 +224,7 @@ namespace
 		Out->SetNumberField(TEXT("dt"), Sheet.DecisionInterval);
 		Out->SetNumberField(TEXT("t_regard"), Sheet.RegardMemory);
 		Out->SetNumberField(TEXT("loyalty"), Sheet.Loyalty);
+		Out->SetNumberField(TEXT("eta"), Sheet.Attentiveness);
 		Out->SetNumberField(TEXT("tell_s"), Sheet.TellWarningDuration);
 		Out->SetStringField(TEXT("tell_ability"), Sheet.TellAbilityTag.ToString());
 		Out->SetStringField(TEXT("tell_card"), ReferenceName(Sheet.TellCard.ToSoftObjectPath()));

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "NarrativeChoice.h"
 #include "NarrativeClock.h"
 #include "NarrativeEvent.h"
 #include "NarrativeIds.h"
@@ -212,6 +213,9 @@ public:
 	bool HasMind(const FNarrativeEntityId& Observer) const { return Minds.Contains(Observer); }
 	const FNarrativeMind* FindMind(const FNarrativeEntityId& Observer) const { return Minds.Find(Observer); }
 	const TMap<FNarrativeEntityId, FNarrativeMind>& GetMinds() const { return Minds; }
+
+	/** The choice rule's parameters as Speaker chooses: the defaults, with its mind's attentiveness as η. A speaker without a mind uses the defaults. */
+	NarrativeChoice::FParams ChoiceParams(const FNarrativeEntityId& Speaker) const;
 	const FNarrativeRelation* FindRelation(const FNarrativeEntityId& Observer, const FNarrativeEntityId& Subject) const;
 
 	/** R decayed to the frontier. */

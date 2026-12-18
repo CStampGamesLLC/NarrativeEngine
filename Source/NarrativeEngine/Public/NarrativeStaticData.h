@@ -37,7 +37,7 @@ UENUM(BlueprintType)
 enum class ENarrativeOutcomePolicy : uint8
 {
 	/** From the card's mechanic tag: GiveItem a gift, Recruit a recruit, RequestItem an item request, Duel a duel, EndDuel a
-	 * duel called off, Quest a quest handed over, EndDialog a farewell, else a line. */
+	 * duel called off, Quest a quest handed over, Reason a fight ended by reasoning, EndDialog a farewell, else a line. */
 	Auto,
 	/** The line carries the deed, as every card without a mechanic does. */
 	Line,
@@ -65,6 +65,12 @@ enum class ENarrativeOutcomePolicy : uint8
 	 * the line carries its own J like any line.
 	 */
 	Quest,
+	/**
+	 * Reasons with the addressee: asks it to drop the threat it holds from the speaker and the speaker's party. Legal only
+	 * while it holds one; it accepts only when willing, and then both sides forget the other's threat. The line carries its
+	 * own J like any line; how well it lands helps it be accepted.
+	 */
+	Reason,
 };
 
 /**
@@ -166,6 +172,11 @@ struct NARRATIVEENGINE_API FNarrativeMindSheet
 	/** L: stored regard is clipped to ±Loyalty, so goodwill and grievance can't bank without limit (TDD Pattern 16). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mind|Regard", meta = (ClampMin = "0"))
 	float Loyalty = 2.f;
+
+	/** η: attentiveness. How much this character weighs where it believes the listener stands when choosing what to
+	 *  say: the relevance term of the choice rule (§3.2). 0 speaks only its own mind; the spec default is 0.5. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mind|Dialog", meta = (ClampMin = "0"))
+	float Attentiveness = 0.5f;
 
 	/** How long the warning before a social strike plays when no tell ability can (TDD Pattern 17). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mind|Tell", meta = (ClampMin = "0", Units = "s"))

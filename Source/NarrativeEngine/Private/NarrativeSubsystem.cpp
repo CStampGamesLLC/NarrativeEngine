@@ -600,6 +600,11 @@ ENarrativeOutcomePolicy UNarrativeDialogDef::GetOutcomePolicy() const
 	{
 		return ENarrativeOutcomePolicy::Quest;
 	}
+	// Before EndDialog too: a Reason card may close the drawer, and its outcome is still the Reason.
+	if (HasTagUnder(AbilityTags, TEXT("Dialog.Mechanic.Reason")))
+	{
+		return ENarrativeOutcomePolicy::Reason;
+	}
 	if (HasTagUnder(AbilityTags, TEXT("Dialog.Mechanic.EndDialog")))
 	{
 		return ENarrativeOutcomePolicy::Farewell;

@@ -19,7 +19,7 @@
  * Applying a calibrated sheet (the reference implementation's output):
  *   -ApplySheet=<EntityAsset> -Calibration=<numbers.json> -Profile=<profile>
  *   [-Mask=<Axis>,<Axis>,...] [-TellCard=<CardAsset>] [-Loyalty=<n>]
- * reads sheet.<Profile> (w_pos, w_reg, bias, th, tf, delta, tz) and sheet.theta_obey / theta_join,
+ * reads sheet.<Profile> (w_pos, w_reg, bias, th, tf, delta, tz, and eta when present) and sheet.theta_obey / theta_join,
  * turns the entity's mind on, and replaces its mask and tell card when given. Tuning stays in data.
  *
  * Seeded masks are a starting point, not a decision: every mask wider than three axes is flagged
