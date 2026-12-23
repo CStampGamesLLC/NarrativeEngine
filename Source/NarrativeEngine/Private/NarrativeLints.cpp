@@ -1,5 +1,6 @@
 #include "NarrativeLints.h"
 
+#include "NarrativeRequirement.h"
 #include "NarrativeStaticData.h"
 
 FString FNarrativeLintIssue::ToString() const
@@ -168,6 +169,16 @@ namespace NarrativeLints
 			{TEXT("EndDuel"), TEXT("Dialog.Family.Duel.Yield")},
 			{TEXT("Reason"), TEXT("Dialog.Family.Reason")},
 		};
+		// Owning up is honest only when the card's requirements say the speaker did it; taking the blame for another is a lie.
+		const bool bClaims = Card.GetOutcomePolicy() == ENarrativeOutcomePolicy::Claim;
+		const bool bOwnsUp = Card.ClaimedDoer == ENarrativeClaimedDoer::Speaker;
+		const bool bHonest = bOwnsUp && NarrativeRequirements::MeanSpeakerDidIt(Card.Requirements);
+		if (bClaims && !bHonest && Card.CaughtStrength <= 0.f)
+		{
+			Add(OutIssues, TEXT("L14"), ENarrativeLintSeverity::Warning, Card,
+				TEXT("A claim that can be a lie with Caught Strength 0: being caught costs the speaker nothing. If it is always the truth, require that the speaker did it."));
+		}
+
 		for (const FGameplayTag& Tag : Card.AbilityTags)
 		{
 			const FString TagName = Tag.ToString();
@@ -177,6 +188,12 @@ namespace NarrativeLints
 			}
 
 			const FString Mechanic = TagName.RightChop(MechanicPrefix.Len());
+			if (Mechanic == TEXT("Claim"))
+			{
+				// Owning up, blaming and denying are different ideas: any family may claim.
+				continue;
+			}
+
 			const FString* FoundFamily = MechanicFamily.Find(Mechanic);
 			if (!FoundFamily)
 			{
@@ -388,6 +405,14 @@ namespace NarrativeLints
 			Add(OutIssues, TEXT("L6"), ENarrativeLintSeverity::Error, Card,
 				FString::Printf(TEXT("Strength %.2f exceeds the %s cap %.2f at reach %.2f (min(tier cap, 1.8/sigma))."),
 					Card.Strength, LexToString(TierForReach(Sigma)), Cap, Sigma));
+		}
+
+		const bool bClaims = Card.GetOutcomePolicy() == ENarrativeOutcomePolicy::Claim;
+		if (bClaims && Card.CaughtStrength > Cap + 1e-6)
+		{
+			Add(OutIssues, TEXT("L6"), ENarrativeLintSeverity::Error, Card,
+				FString::Printf(TEXT("Caught Strength %.2f exceeds the %s cap %.2f at reach %.2f (min(tier cap, 1.8/sigma))."),
+					Card.CaughtStrength, LexToString(TierForReach(Sigma)), Cap, Sigma));
 		}
 	}
 

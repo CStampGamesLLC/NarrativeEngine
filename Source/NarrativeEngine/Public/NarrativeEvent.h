@@ -51,6 +51,16 @@ enum class ENarrativeEventKind : uint8
 	/* A member left the party (TDD Pattern 20): its betrayal's one valuation unit, keyed by the tell it completes. Its
 	 * meaning (ℓ, M, J) is authored content; until then J = 0 and it moves no one's regard. */
 	Departure,
+	/*
+	 * A line's assertion of who did a deed (TDD B0-I), as the line's child: AboutRoot names the deed, NamedDoer or
+	 * NamedGroup who is said to have done it (neither: no one). Reconciled against the listener's account as it commits.
+	 * What it turned out to be may replace this kind: a caught lie commits as Deception, an accepted admission as Confession.
+	 */
+	Claim,
+	/* A claim the listener knew to be false: done to the listener, h = -1, J from the card. */
+	Deception,
+	/* A claim that owned up to the deed, and wasn't doubted: the card's authored meaning. */
+	Confession,
 };
 
 UENUM()
@@ -59,6 +69,24 @@ enum class ENarrativeOutcome : uint8
 	Completed,
 	/* Tried, and failed in a way others could see. */
 	Attempted,
+};
+
+/** How a listener took a claim (TDD B0-I), from their own account of the deed alone. */
+UENUM()
+enum class ENarrativeClaimResult : uint8
+{
+	/* Not a claim, or one its listener couldn't weigh: no mind, or an unknown deed. */
+	None,
+	/* They saw who did it, and it wasn't who was claimed: their account stands. */
+	Caught,
+	/* It agrees with what they know: their account stands. */
+	Confirmed,
+	/* They didn't know, or were less sure than the claim makes them: their account now says what was claimed. */
+	Believed,
+	/* They were told otherwise by something they trust as much or more: their account stands. */
+	Doubted,
+	/* They hadn't heard of the deed: they hold an account of it now. */
+	Told,
 };
 
 /** How a recipient perceived the act (TDD Pattern 11). Evidence weight scales beliefs (P4), never regard. */
@@ -104,8 +132,9 @@ struct NARRATIVEENGINE_API FNarrativeEvent
 {
 	GENERATED_BODY()
 
-	static constexpr int32 SchemaVersion = 1;
+	static constexpr int32 SchemaVersion = 2;
 
+	/* 2 (B0-G): AboutRoot, NamedDoer and NamedGroup. A pending fact written as 1 loads with none (it was about no deed). */
 	/* The envelope layout this record was written in; the commit refuses any other (TDD §6). */
 	UPROPERTY()
 	int32 EnvelopeVersion = SchemaVersion;
@@ -190,6 +219,37 @@ struct NARRATIVEENGINE_API FNarrativeEvent
 	ENarrativeSanction Sanction = ENarrativeSanction::Unruled;
 #pragma endregion
 
+#pragma region About a deed
+	/* The remembered deed (root) a line or a claim is about. 0: none. Neither its cause (ParentId) nor an entity (Subject). */
+	UPROPERTY()
+	uint64 AboutRoot = 0;
+
+	/* Who the words say did it. Only what was said: never what the speaker privately believes. */
+	UPROPERTY()
+	FNarrativeEntityId NamedDoer;
+
+	/* ... or the kind of them: an entity definition or a faction, by asset path ("the krugs"). Unset when NamedDoer is. */
+	UPROPERTY()
+	FSoftObjectPath NamedGroup;
+
+	/*
+	 * A claim's: its line's J, h and valuation unit, which it takes if it is accepted as an admission. Strength and Stance
+	 * are what it is worth as a caught lie. Carried, because the line may have left the recent history by the time it commits.
+	 */
+	UPROPERTY()
+	float LineStrength = 0.f;
+
+	UPROPERTY()
+	int32 LineStance = 0;
+
+	UPROPERTY()
+	uint64 LineValuationUnitId = 0;
+
+	/* A claim's result, set as it commits. */
+	UPROPERTY()
+	ENarrativeClaimResult ClaimResult = ENarrativeClaimResult::None;
+#pragma endregion
+
 #pragma region Meaning
 	/* The card or outcome policy, as a full asset identity. */
 	UPROPERTY()
@@ -250,3 +310,5 @@ struct NARRATIVEENGINE_API FNarrativeEvent
 
 NARRATIVEENGINE_API const TCHAR* LexToString(ENarrativeEventKind Kind);
 NARRATIVEENGINE_API const TCHAR* LexToString(ENarrativeOrigin Origin);
+NARRATIVEENGINE_API const TCHAR* LexToString(ENarrativeClaimResult Result);
+NARRATIVEENGINE_API const TCHAR* LexToString(ENarrativeChannel Channel);

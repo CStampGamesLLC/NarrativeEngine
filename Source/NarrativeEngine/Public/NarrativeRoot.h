@@ -27,9 +27,13 @@ struct NARRATIVEENGINE_API FNarrativeAccount
 	UPROPERTY()
 	FNarrativeEntityId Holder;
 
-	/* Who they believe did it. Unset: no one did, or they don't know who. */
+	/* Who they believe did it. Unset with BelievedGroup unset too: no one did, or they don't know who. */
 	UPROPERTY()
 	FNarrativeEntityId BelievedDoer;
+
+	/* ... or only what kind did it, as they were told: an entity definition or a faction, by asset path ("the krugs"). */
+	UPROPERTY()
+	FSoftObjectPath BelievedGroup;
 
 	/* 0-1: the channel's evidence weight when perceived; the report's weight when told. */
 	UPROPERTY()
@@ -64,10 +68,23 @@ struct NARRATIVEENGINE_API FNarrativeAccount
 	FNarrativeEntityId SupersededDoer;
 
 	UPROPERTY()
+	FSoftObjectPath SupersededGroup;
+
+	UPROPERTY()
 	float SupersededConfidence = 0.f;
 
 	UPROPERTY()
 	uint64 SupersedingClaimId = 0;
+
+	/* The last claim this account stood against, told otherwise and unmoved (Doubted). */
+	UPROPERTY()
+	uint64 DoubtedClaimId = 0;
+
+	/* Whether it blames anyone, one entity or a kind of them. */
+	bool NamesDoer() const { return BelievedDoer.IsValid() || BelievedGroup.IsValid(); }
+
+	/* Whether they saw who did it: what no claim overturns (D16). */
+	bool SawDoer() const { return Source == ENarrativeAccountSource::Perceived && NamesDoer(); }
 };
 
 /** What a root records of its deed, frozen when the deed committed. Entity ids, never actors: it outlives what it names. */
@@ -110,6 +127,10 @@ struct NARRATIVEENGINE_API FNarrativeRootPayload
 
 	UPROPERTY()
 	FName Place;
+
+	/* The deed a deception or a confession was about. */
+	UPROPERTY()
+	uint64 AboutRoot = 0;
 
 	/* For the Mind panel and trace. */
 	UPROPERTY()

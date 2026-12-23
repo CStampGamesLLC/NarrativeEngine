@@ -32,6 +32,35 @@ const TCHAR* LexToString(ENarrativeEventKind Kind)
 	case ENarrativeEventKind::WarningSeen: return TEXT("WarningSeen");
 	case ENarrativeEventKind::Silence: return TEXT("Silence");
 	case ENarrativeEventKind::Departure: return TEXT("Departure");
+	case ENarrativeEventKind::Claim: return TEXT("Claim");
+	case ENarrativeEventKind::Deception: return TEXT("Deception");
+	case ENarrativeEventKind::Confession: return TEXT("Confession");
+	default: return TEXT("?");
+	}
+}
+
+const TCHAR* LexToString(ENarrativeChannel Channel)
+{
+	switch (Channel)
+	{
+	case ENarrativeChannel::Participant: return TEXT("participant");
+	case ENarrativeChannel::Addressed: return TEXT("addressed");
+	case ENarrativeChannel::Overheard: return TEXT("overheard");
+	case ENarrativeChannel::Seen: return TEXT("seen");
+	default: return TEXT("?");
+	}
+}
+
+const TCHAR* LexToString(ENarrativeClaimResult Result)
+{
+	switch (Result)
+	{
+	case ENarrativeClaimResult::None: return TEXT("None");
+	case ENarrativeClaimResult::Caught: return TEXT("Caught");
+	case ENarrativeClaimResult::Confirmed: return TEXT("Confirmed");
+	case ENarrativeClaimResult::Believed: return TEXT("Believed");
+	case ENarrativeClaimResult::Doubted: return TEXT("Doubted");
+	case ENarrativeClaimResult::Told: return TEXT("Told");
 	default: return TEXT("?");
 	}
 }
@@ -162,7 +191,8 @@ namespace
 
 bool FNarrativeEvent::IsDeed() const
 {
-	return Strength > 0.f && Kind != ENarrativeEventKind::Encounter && Kind != ENarrativeEventKind::WarningSeen && Kind != ENarrativeEventKind::Silence;
+	return Strength > 0.f && Kind != ENarrativeEventKind::Encounter && Kind != ENarrativeEventKind::WarningSeen && Kind != ENarrativeEventKind::Silence
+		&& Kind != ENarrativeEventKind::Claim;
 }
 
 uint64 FNarrativeEvent::DeriveCompletionKey() const
@@ -229,6 +259,8 @@ bool FNarrativeCampaign::FormsRoot(const FNarrativeEvent& Fact)
 	case ENarrativeEventKind::Death:
 	case ENarrativeEventKind::Gift:
 	case ENarrativeEventKind::Departure:
+	case ENarrativeEventKind::Deception:
+	case ENarrativeEventKind::Confession:
 		return true;
 	default:
 		return false;
@@ -383,12 +415,7 @@ int32 FNarrativeCampaign::DiscoverAftermath(const FNarrativeEntityId& Holder, co
 		Account.LearnedTick = Tick;
 		Account.RevisedTick = Tick;
 
-		const int32 Index = Algo::LowerBoundBy(Root.Accounts, Holder, [](const FNarrativeAccount& Existing)
-		{
-			return Existing.Holder;
-		});
-		Root.Accounts.Insert(MoveTemp(Account), Index);
-		IndexHeldRoot(Holder, RootId);
+		AddAccount(Root, MoveTemp(Account));
 		++Formed;
 
 		UE_LOG(LogNarrativeTrace, Verbose, TEXT("[%lld] %s comes upon the aftermath of '%s' (root %llu)."), Tick, *Holder.ToShortString(), *Payload.Label, RootId);
@@ -432,6 +459,7 @@ void FNarrativeCampaign::FormRoot(int64 Tick, const FNarrativeEvent& Fact)
 	Payload.DefinitionId = Fact.DefinitionId;
 	Payload.OccurrenceTick = Fact.OccurrenceTick;
 	Payload.Place = Fact.Place;
+	Payload.AboutRoot = Fact.AboutRoot;
 	Payload.Label = Fact.Label;
 
 	// An unblamed death names its victim as the instigator: no one answers for it.
@@ -533,6 +561,228 @@ void FNarrativeCampaign::FormRoot(int64 Tick, const FNarrativeEvent& Fact)
 	{
 		IndexHeldRoot(Account.Holder, RootId);
 	}
+}
+
+void FNarrativeCampaign::AddAccount(FNarrativeRoot& Root, FNarrativeAccount&& Account)
+{
+	const FNarrativeEntityId Holder = Account.Holder;
+	const int32 Index = Algo::LowerBoundBy(Root.Accounts, Holder, [](const FNarrativeAccount& Existing)
+	{
+		return Existing.Holder;
+	});
+	Root.Accounts.Insert(MoveTemp(Account), Index);
+	IndexHeldRoot(Holder, Root.RootId);
+}
+
+double FNarrativeCampaign::ReadReportWeight(const FNarrativeEntityId& Listener, const FNarrativeEntityId& Teller, int32 Hops) const
+{
+	double Affinity = 0.0;
+	const FNarrativeRelation* Relation = FindRelation(Listener, Teller);
+	if (Relation)
+	{
+		Affinity = FMath::Clamp(Relation->Affinity, -1.0, 1.0);
+	}
+
+	const double Trust = (Affinity + 1.0) * 0.5;
+	const double Decay = FMath::Pow(RetellingDecay, static_cast<double>(FMath::Max(0, Hops)));
+	return ReportWeight * Trust * Decay;
+}
+
+FNarrativeEntityId FNarrativeCampaign::FindDeedTarget(const FNarrativeRoot& Root) const
+{
+	// Each is about a deed remembered before it, so this ends.
+	const FNarrativeRoot* Deed = &Root;
+	while (Deed->Payload.AboutRoot != 0)
+	{
+		const FNarrativeRoot* About = Roots.Find(Deed->Payload.AboutRoot);
+		if (!About)
+		{
+			return FNarrativeEntityId();
+		}
+
+		Deed = About;
+	}
+
+	return Deed->Payload.Target;
+}
+
+bool FNarrativeCampaign::IsOfGroup(const FNarrativeEntityId& Entity, const FSoftObjectPath& Group) const
+{
+	if (Group.IsNull())
+	{
+		return false;
+	}
+
+	const FNarrativeEntityRecord* Record = Entities.Find(Entity);
+	if (!Record)
+	{
+		return false;
+	}
+
+	if (Record->TemplateId == Group)
+	{
+		return true;
+	}
+
+	// The store knows factions by their asset's name.
+	const FName FactionName(*Group.GetAssetName());
+	return Record->Factions.Contains(FactionName);
+}
+
+bool FNarrativeCampaign::DoesAccountAgree(const FNarrativeAccount& Account, const FNarrativeEvent& Claim) const
+{
+	const bool bNamesOne = Claim.NamedDoer.IsValid();
+	if (bNamesOne)
+	{
+		return Account.BelievedDoer == Claim.NamedDoer;
+	}
+
+	const bool bNamesGroup = Claim.NamedGroup.IsValid();
+	if (!bNamesGroup)
+	{
+		// "It wasn't me": false only to one who blames the one saying it.
+		return Account.BelievedDoer != Claim.Instigator;
+	}
+
+	if (Account.BelievedGroup == Claim.NamedGroup)
+	{
+		return true;
+	}
+
+	// "The krugs did it", to one who saw a krug do it.
+	return IsOfGroup(Account.BelievedDoer, Claim.NamedGroup);
+}
+
+void FNarrativeCampaign::ReviseAccount(FNarrativeAccount& Account, const FNarrativeEvent& Claim, float Confidence, int64 Tick)
+{
+	Account.SupersededDoer = Account.BelievedDoer;
+	Account.SupersededGroup = Account.BelievedGroup;
+	Account.SupersededConfidence = Account.Confidence;
+	Account.SupersedingClaimId = Claim.EventId;
+
+	Account.BelievedDoer = Claim.NamedDoer;
+	Account.BelievedGroup = Claim.NamedGroup;
+	Account.Confidence = Confidence;
+	Account.Source = ENarrativeAccountSource::Told;
+	Account.Teller = Claim.Instigator;
+	Account.Hops = 1;
+	Account.RevisedTick = Tick;
+	++Account.Revision;
+}
+
+void FNarrativeCampaign::ReconcileClaim(int64 Tick, FNarrativeEvent& Claim)
+{
+	const FNarrativeEntityId Listener = Claim.Target;
+	const bool bToSelf = Listener == Claim.Instigator;
+	const FNarrativeMind* Mind = Minds.Find(Listener);
+	if (!Mind || bToSelf)
+	{
+		return;
+	}
+
+	const FNarrativeEntityRecord* Record = Entities.Find(Listener);
+	if (!Record || Record->LifeState == ENarrativeLifeState::Dead)
+	{
+		return;
+	}
+
+	FNarrativeRoot* Root = Roots.Find(Claim.AboutRoot);
+	if (!Root)
+	{
+		UE_LOG(LogNarrativeTrace, Warning, TEXT("[%lld] Claim %llu (%s) is about deed %llu, which isn't remembered; it changes nothing."), Tick, Claim.EventId, *Claim.Label, Claim.AboutRoot);
+		return;
+	}
+
+	// The affinity is the committed one, so the line this claim came with, and anything else this tick, can't change it.
+	const float Confidence = static_cast<float>(ReadReportWeight(Listener, Claim.Instigator));
+	FNarrativeAccount* Account = Root->Accounts.FindByPredicate([&Listener](const FNarrativeAccount& Existing)
+	{
+		return Existing.Holder == Listener;
+	});
+	if (!Account)
+	{
+		const bool bRoom = HasAccountRoom(*Mind, Root->Payload.Instigator, Root->Payload.Target, Tick);
+		if (!bRoom)
+		{
+			++Stats.RefusedAccounts;
+			UE_LOG(LogNarrativeTrace, Warning, TEXT("[%lld] %s keeps no account of '%s' as told: they already hold %d."), Tick, *Listener.ToShortString(), *Root->Payload.Label, RootsPerHolderBudget);
+			return;
+		}
+
+		FNarrativeAccount Heard;
+		Heard.Holder = Listener;
+		Heard.BelievedDoer = Claim.NamedDoer;
+		Heard.BelievedGroup = Claim.NamedGroup;
+		Heard.Confidence = Confidence;
+		Heard.Source = ENarrativeAccountSource::Told;
+		Heard.Channel = ENarrativeChannel::Addressed;
+		Heard.Teller = Claim.Instigator;
+		Heard.Hops = 1;
+		Heard.LearnedTick = Tick;
+		Heard.RevisedTick = Tick;
+		AddAccount(*Root, MoveTemp(Heard));
+		Claim.ClaimResult = ENarrativeClaimResult::Told;
+	}
+	else
+	{
+		const bool bAgrees = DoesAccountAgree(*Account, Claim);
+		const bool bSurer = Confidence > Account->Confidence;
+		if (Account->SawDoer())
+		{
+			// Perception beats testimony (D16), however trusted the teller.
+			Claim.ClaimResult = bAgrees ? ENarrativeClaimResult::Confirmed : ENarrativeClaimResult::Caught;
+		}
+		else if (bAgrees)
+		{
+			// Heard again from someone they trust more: the same story, surer. What they saw is as sure as it was, and "it
+			// wasn't me" fits a story about someone else without backing it.
+			const bool bWasTold = Account->Source == ENarrativeAccountSource::Told;
+			const bool bNamesSomeone = Claim.NamedDoer.IsValid() || Claim.NamedGroup.IsValid();
+			const bool bCorroborates = bWasTold && bNamesSomeone;
+			if (bCorroborates && bSurer)
+			{
+				Account->Confidence = Confidence;
+				Account->RevisedTick = Tick;
+				++Account->Revision;
+			}
+
+			Claim.ClaimResult = ENarrativeClaimResult::Confirmed;
+		}
+		else if (!Account->NamesDoer() || bSurer)
+		{
+			ReviseAccount(*Account, Claim, Confidence, Tick);
+			Claim.ClaimResult = ENarrativeClaimResult::Believed;
+		}
+		else
+		{
+			Account->DoubtedClaimId = Claim.EventId;
+			Claim.ClaimResult = ENarrativeClaimResult::Doubted;
+		}
+	}
+
+	const bool bCaught = Claim.ClaimResult == ENarrativeClaimResult::Caught;
+	const bool bOwnsUp = Claim.NamedDoer == Claim.Instigator;
+	const bool bDoubted = Claim.ClaimResult == ENarrativeClaimResult::Doubted;
+	if (bCaught)
+	{
+		// The card's J for being caught; a lie is done to the listener, as to a foe.
+		Claim.Kind = ENarrativeEventKind::Deception;
+		Claim.Stance = -1;
+	}
+	else if (bOwnsUp && !bDoubted)
+	{
+		// What the admission means is what its line meant, valued once: they share a valuation unit.
+		Claim.Kind = ENarrativeEventKind::Confession;
+		Claim.Strength = Claim.LineStrength;
+		Claim.Stance = Claim.LineStance;
+		if (Claim.LineValuationUnitId != 0)
+		{
+			Claim.ValuationUnitId = Claim.LineValuationUnitId;
+		}
+	}
+
+	UE_LOG(LogNarrativeTrace, Verbose, TEXT("[%lld] %s takes %s's word on '%s' (claim %llu, weight %.3f): %s."), Tick, *Listener.ToShortString(), *Claim.Instigator.ToShortString(),
+		*Root->Payload.Label, Claim.EventId, Confidence, LexToString(Claim.ClaimResult));
 }
 
 void FNarrativeCampaign::AddKnower(TArray<FNarrativeRecipient, TInlineAllocator<8>>& Knowers, const FNarrativeRecipient& Candidate)
@@ -711,6 +961,47 @@ void FNarrativeCampaign::RecordLineAffinity(const FNarrativeEntityId& Observer, 
 	if (History.Num() > FNarrativeDialogPairState::MaxLineAffinities)
 	{
 		History.RemoveAt(0, History.Num() - FNarrativeDialogPairState::MaxLineAffinities);
+	}
+}
+
+uint64 FNarrativeCampaign::FindAccusation(const FNarrativeEntityId& Accuser, const FNarrativeEntityId& Accused, int32 WithinLines) const
+{
+	if (!Accuser.IsValid() || !Accused.IsValid())
+	{
+		return 0;
+	}
+
+	const TTuple<FNarrativeEntityId, FNarrativeEntityId> PairKey = MakeTuple(Accuser, Accused);
+	const FNarrativeDialogPairState* Pair = DialogPairs.Find(PairKey);
+	if (!Pair)
+	{
+		return 0;
+	}
+
+	const bool bSaidLately = Pair->LinesSinceLast > 0 && Pair->LinesSinceLast <= WithinLines;
+	const bool bBlamedThem = Pair->LastNamedDoer == Accused;
+	if (!bSaidLately || !bBlamedThem)
+	{
+		return 0;
+	}
+
+	return Pair->LastAboutRoot;
+}
+
+void FNarrativeCampaign::RecordSaidLine(const FNarrativeEvent& Line)
+{
+	const TTuple<FNarrativeEntityId, FNarrativeEntityId> SaidKey = MakeTuple(Line.Instigator, Line.Target);
+	FNarrativeDialogPairState& Said = DialogPairs.FindOrAdd(SaidKey);
+	Said.LastAboutRoot = Line.AboutRoot;
+	Said.LastNamedDoer = Line.NamedDoer;
+	Said.LinesSinceLast = 1;
+
+	const TTuple<FNarrativeEntityId, FNarrativeEntityId> HeardKey = MakeTuple(Line.Target, Line.Instigator);
+	FNarrativeDialogPairState* Heard = DialogPairs.Find(HeardKey);
+	const bool bTheySpokeBefore = Heard && Heard->LinesSinceLast > 0;
+	if (bTheySpokeBefore)
+	{
+		++Heard->LinesSinceLast;
 	}
 }
 
@@ -1077,6 +1368,12 @@ void FNarrativeCampaign::CommitLayer(int64 Tick, TArrayView<FNarrativeEvent> Fac
 		}
 		CommittedEventIds.Add(Fact.EventId);
 		++Stats.CommittedEvents;
+		if (Fact.Kind == ENarrativeEventKind::Claim)
+		{
+			// Its line committed in an earlier layer. What the claim is, if a deed at all, depends on what its listener knows.
+			ReconcileClaim(Tick, Fact);
+		}
+
 		ApplyWorldConsequences(Tick, Fact);
 
 		if (!Fact.IsDeed())
@@ -1250,6 +1547,7 @@ void FNarrativeCampaign::ApplyWorldConsequences(int64 Tick, const FNarrativeEven
 		{
 			RecordLineAffinity(Fact.Instigator, Fact.Target);
 			RecordLineAffinity(Fact.Target, Fact.Instigator);
+			RecordSaidLine(Fact);
 		}
 		break;
 
@@ -2083,6 +2381,11 @@ uint32 FNarrativeCampaign::ComputeStateHash(bool bIncludeClockDebt) const
 			}
 			Spent.Sort();
 			Archive << Spent;
+			// What was last said, and to whom it was put down: two campaigns that differ here legalize different answers.
+			uint64 LastAboutRoot = Pair.LastAboutRoot;
+			FGuid LastNamedDoer = Pair.LastNamedDoer.Guid;
+			int32 LinesSinceLast = Pair.LinesSinceLast;
+			Archive << LastAboutRoot << LastNamedDoer << LinesSinceLast;
 		}
 	}
 

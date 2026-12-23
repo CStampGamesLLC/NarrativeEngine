@@ -556,6 +556,22 @@ EDataValidationResult UNarrativeDialogDef::IsDataValid(FDataValidationContext& C
 	EDataValidationResult Result = Super::IsDataValid(Context);
 	const uint32 ErrorsBefore = Context.GetNumErrors();
 	NarrativeRequirements::ValidateJudgedNow(Requirements, Context, TEXT("Requirements"));
+	const bool bClaims = GetOutcomePolicy() == ENarrativeOutcomePolicy::Claim;
+	if (bClaims)
+	{
+		const bool bAboutDeed = NarrativeRequirements::AnyRefersToDeed(Requirements);
+		if (!bAboutDeed)
+		{
+			Context.AddError(NSLOCTEXT("NarrativeDialogDef", "ClaimAboutNothing", "A Claim card needs a requirement about a deed (Accused Of Deed, Knows Deed): without one there is nothing it claims, and it is never legal."));
+		}
+
+		const bool bBlames = ClaimedDoer == ENarrativeClaimedDoer::SomeoneElse;
+		if (bBlames && BlamedGroup.IsNull())
+		{
+			Context.AddError(NSLOCTEXT("NarrativeDialogDef", "ClaimBlamesNoOne", "A Claim card that blames someone else needs its Blamed Group: an entity definition or a faction."));
+		}
+	}
+
 	if (Context.GetNumErrors() > ErrorsBefore)
 	{
 		Result = EDataValidationResult::Invalid;
@@ -604,6 +620,10 @@ ENarrativeOutcomePolicy UNarrativeDialogDef::GetOutcomePolicy() const
 	if (HasTagUnder(AbilityTags, TEXT("Dialog.Mechanic.Reason")))
 	{
 		return ENarrativeOutcomePolicy::Reason;
+	}
+	if (HasTagUnder(AbilityTags, TEXT("Dialog.Mechanic.Claim")))
+	{
+		return ENarrativeOutcomePolicy::Claim;
 	}
 	if (HasTagUnder(AbilityTags, TEXT("Dialog.Mechanic.EndDialog")))
 	{

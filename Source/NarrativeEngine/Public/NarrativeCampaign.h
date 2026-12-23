@@ -108,6 +108,16 @@ struct NARRATIVEENGINE_API FNarrativeDialogPairState
 
 	/* The once-per-addressee cards (UNarrativeDialogDef::bOncePerAddressee) the speaker has said to the addressee, by asset path. */
 	TArray<FName> SpentCards;
+
+	/*
+	 * The speaker's latest line to the addressee (never Silence), as the addressee heard it: the deed it was about, and
+	 * who it said did it (FNarrativeEvent::AboutRoot, NamedDoer). Accused Of Deed reads these (TDD B0-H).
+	 */
+	uint64 LastAboutRoot = 0;
+	FNarrativeEntityId LastNamedDoer;
+
+	/* Lines between the two, either way, from that line on, itself included. 0: the speaker has said nothing yet. */
+	int32 LinesSinceLast = 0;
 };
 
 /**
@@ -281,8 +291,8 @@ public:
 
 #pragma region Roots
 	/**
-	 * Whether a committed fact is remembered as a root (TDD B0, D13): a completed death, gift or departure, whatever
-	 * its strength. Per-swing attacks aren't; their death is.
+	 * Whether a committed fact is remembered as a root (TDD B0, D13): a completed death, gift, departure, deception or
+	 * confession, whatever its strength. Per-swing attacks aren't; their death is.
 	 */
 	static bool FormsRoot(const FNarrativeEvent& Fact);
 
@@ -300,6 +310,25 @@ public:
 	 * account they already hold. Returns how many accounts it formed.
 	 */
 	int32 DiscoverAftermath(const FNarrativeEntityId& Holder, const FNarrativeEntityId& Target, float Confidence);
+
+	/* Pattern 23's report weight: omega_r and gamma. */
+	static constexpr double ReportWeight = 0.7;
+	static constexpr double RetellingDecay = 0.8;
+
+	/**
+	 * omega_t: how sure Teller's word, Hops retellings from the deed, makes Listener. Trust before P2 is Listener's committed
+	 * affinity toward Teller, mapped to 0-1 (D15, Candidate); a stranger's is 0.5.
+	 */
+	double ReadReportWeight(const FNarrativeEntityId& Listener, const FNarrativeEntityId& Teller, int32 Hops = 1) const;
+
+	/**
+	 * What Root was done to. A deception or a confession is about another deed, and what counts is that one's target: a lie
+	 * about the cart is about the cart, though it was told to Rick.
+	 */
+	FNarrativeEntityId FindDeedTarget(const FNarrativeRoot& Root) const;
+
+	/** Whether Entity is one of Group: made from that definition, or holding that faction. */
+	bool IsOfGroup(const FNarrativeEntityId& Entity, const FSoftObjectPath& Group) const;
 
 	/**
 	 * How many roots the store keeps, and accounts each holder keeps, before refusing optional ones. A protected deed
@@ -328,6 +357,12 @@ public:
 	 * observer first decided about the subject, or when Lines exceeds what a history keeps. Never draws or advances time.
 	 */
 	TOptional<double> ReadAffinityGain(const FNarrativeEntityId& Observer, const FNarrativeEntityId& Subject, int32 Lines) const;
+
+	/**
+	 * The deed Accuser's latest line to Accused blamed them for (TDD B0-H), when at most WithinLines lines have passed
+	 * between the two since, that one included; 0 when there is none. What the accused heard, never what the accuser believes.
+	 */
+	uint64 FindAccusation(const FNarrativeEntityId& Accuser, const FNarrativeEntityId& Accused, int32 WithinLines) const;
 
 	/** Speaker said Card, a once-per-addressee card, to Addressee: never again to them. Card is the card's asset path. */
 	void MarkCardSpent(const FNarrativeEntityId& Speaker, const FNarrativeEntityId& Addressee, FName Card);
@@ -473,6 +508,19 @@ private:
 	void ApplyWorldConsequences(int64 Tick, const FNarrativeEvent& Fact);
 	/** Remembers Fact as a root, with an account for each living mind that took part in it or perceived it. */
 	void FormRoot(int64 Tick, const FNarrativeEvent& Fact);
+	/**
+	 * Weighs a claim against its listener's own account (TDD B0-I, D16) before it commits, and makes Claim what it turned
+	 * out to be: a caught lie a Deception, an accepted admission a Confession, anything else no deed. Never reads the truth.
+	 */
+	void ReconcileClaim(int64 Tick, FNarrativeEvent& Claim);
+	/** Whether Account already says what Claim does. A denial agrees with any account that doesn't blame the one denying. */
+	bool DoesAccountAgree(const FNarrativeAccount& Account, const FNarrativeEvent& Claim) const;
+	/** Account now says what Claim does, at Confidence; what it said before is kept as superseded. */
+	static void ReviseAccount(FNarrativeAccount& Account, const FNarrativeEvent& Claim, float Confidence, int64 Tick);
+	/** Puts Account in Root, by holder, and in its holder's index. */
+	void AddAccount(FNarrativeRoot& Root, FNarrativeAccount&& Account);
+	/** A line committed: the pair remembers what it was about, and both directions count it. */
+	void RecordSaidLine(const FNarrativeEvent& Line);
 	/** Adds Candidate to Knowers unless they are unset or listed already. */
 	static void AddKnower(TArray<FNarrativeRecipient, TInlineAllocator<8>>& Knowers, const FNarrativeRecipient& Candidate);
 	/** Whether Fact is kept past the store's root budget: by or to a party member, or by someone a witness is pinned to. */

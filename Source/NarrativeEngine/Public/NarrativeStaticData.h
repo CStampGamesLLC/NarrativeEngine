@@ -37,7 +37,8 @@ UENUM(BlueprintType)
 enum class ENarrativeOutcomePolicy : uint8
 {
 	/** From the card's mechanic tag: GiveItem a gift, Recruit a recruit, RequestItem an item request, Duel a duel, EndDuel a
-	 * duel called off, Quest a quest handed over, Reason a fight ended by reasoning, EndDialog a farewell, else a line. */
+	 * duel called off, Quest a quest handed over, Reason a fight ended by reasoning, Claim a claim about a deed, EndDialog a
+	 * farewell, else a line. */
 	Auto,
 	/** The line carries the deed, as every card without a mechanic does. */
 	Line,
@@ -71,6 +72,24 @@ enum class ENarrativeOutcomePolicy : uint8
 	 * own J like any line; how well it lands helps it be accepted.
 	 */
 	Reason,
+	/**
+	 * Says who did a deed: owns up to it, blames someone, or denies it (TDD B0-I). Legal only while a requirement about a
+	 * deed (Accused Of Deed, Knows Deed) finds one. The line carries its own J like any line; the claim is weighed against
+	 * what the listener knows, as the line's child, and a lie they can see through is a Deception worth CaughtStrength.
+	 */
+	Claim,
+};
+
+/** Whom a Claim card says did the deed. */
+UENUM(BlueprintType)
+enum class ENarrativeClaimedDoer : uint8
+{
+	/** The one speaking: "Yeah, I got kind of carried away." */
+	Speaker,
+	/** Blamed Group: "No, the krugs destroyed your cart." */
+	SomeoneElse UMETA(DisplayName = "Someone else"),
+	/** No one, only not the speaker: "It wasn't me." */
+	NoOne UMETA(DisplayName = "No one (it wasn't me)"),
 };
 
 /**
@@ -240,6 +259,13 @@ public:
 	 *  menu. Shared UArchetypeDef assets carry the location, name and icon. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Character Menu")
 	TObjectPtr<UArchetypeDef> ArchetypeAsset;
+
+	/** What a line calls it: "cart" for Rick's cart ("You destroyed my {Deed.Target}?!"), "krugs" for a krug. Empty: its name. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Dialog")
+	FText SpokenName;
+
+	/** SpokenName, or whatever name the game authors elsewhere. Empty when there is none. */
+	virtual FText GetSpokenName() const { return SpokenName; }
 
 #if WITH_EDITOR
 	virtual FName GetSpacePlacementProperty() const override { return GET_MEMBER_NAME_CHECKED(UNarrativeEntityDef, StartingCoordinates); }
@@ -433,6 +459,19 @@ public:
 	/** Which record carries a mechanic card's value (TDD Pattern 11). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Legality")
 	ENarrativeOutcomePolicy OutcomePolicy = ENarrativeOutcomePolicy::Auto;
+
+	/** A Claim card (Outcome Policy, or a Dialog.Mechanic.Claim tag): who it says did the deed. {Claim.Doer} in the phrase. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Claim")
+	ENarrativeClaimedDoer ClaimedDoer = ENarrativeClaimedDoer::Speaker;
+
+	/** ... Someone else: the kind of them, an entity definition (Krug) or a faction. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Claim",
+		meta = (AllowedClasses = "/Script/NarrativeEngine.NarrativeEntityDef,/Script/Narrative.FactionDef", EditCondition = "ClaimedDoer == ENarrativeClaimedDoer::SomeoneElse"))
+	FSoftObjectPath BlamedGroup;
+
+	/** J of being caught: how hard the lie lands on a listener who saw who really did it (always h = -1). Capped by reach, like Strength. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Claim", meta = (ClampMin = "0"))
+	float CaughtStrength = 0.f;
 
 	/** The policy in force: Auto read from the mechanic tags. */
 	ENarrativeOutcomePolicy GetOutcomePolicy() const;

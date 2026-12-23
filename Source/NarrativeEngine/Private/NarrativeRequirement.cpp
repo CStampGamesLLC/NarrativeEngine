@@ -36,6 +36,17 @@ FNarrativeRequirementContext FNarrativeRequirementContext::AsCompany() const
 	return Whole;
 }
 
+FNarrativeDeedReference FNarrativeRequirement::RecheckDeed(const FNarrativeRequirementContext& Context, uint64 RootId) const
+{
+	const FNarrativeDeedReference Deed = FindDeed(Context);
+	if (Deed.RootId != RootId)
+	{
+		return FNarrativeDeedReference();
+	}
+
+	return Deed;
+}
+
 namespace NarrativeRequirements
 {
 	bool AllMet(TConstArrayView<TInstancedStruct<FNarrativeRequirement>> Requirements, const FNarrativeRequirementContext& Context, const FNarrativeRequirement** OutFailed)
@@ -53,6 +64,63 @@ namespace NarrativeRequirements
 			}
 		}
 		return true;
+	}
+
+	FNarrativeDeedReference FindDeed(TConstArrayView<TInstancedStruct<FNarrativeRequirement>> Requirements, const FNarrativeRequirementContext& Context)
+	{
+		for (const TInstancedStruct<FNarrativeRequirement>& Entry : Requirements)
+		{
+			const FNarrativeRequirement* Rule = Entry.GetPtr();
+			if (!Rule || !Rule->RefersToDeed())
+			{
+				continue;
+			}
+
+			const FNarrativeDeedReference Deed = Rule->FindDeed(Context);
+			if (Deed.RootId != 0)
+			{
+				return Deed;
+			}
+		}
+
+		return FNarrativeDeedReference();
+	}
+
+	/* The one that decides which deed a card is about. */
+	static const FNarrativeRequirement* FindDeedRule(TConstArrayView<TInstancedStruct<FNarrativeRequirement>> Requirements)
+	{
+		for (const TInstancedStruct<FNarrativeRequirement>& Entry : Requirements)
+		{
+			const FNarrativeRequirement* Rule = Entry.GetPtr();
+			if (Rule && Rule->RefersToDeed())
+			{
+				return Rule;
+			}
+		}
+
+		return nullptr;
+	}
+
+	FNarrativeDeedReference RecheckDeed(TConstArrayView<TInstancedStruct<FNarrativeRequirement>> Requirements, const FNarrativeRequirementContext& Context, uint64 RootId)
+	{
+		const FNarrativeRequirement* Rule = FindDeedRule(Requirements);
+		if (!Rule)
+		{
+			return FNarrativeDeedReference();
+		}
+
+		return Rule->RecheckDeed(Context, RootId);
+	}
+
+	bool MeanSpeakerDidIt(TConstArrayView<TInstancedStruct<FNarrativeRequirement>> Requirements)
+	{
+		const FNarrativeRequirement* Rule = FindDeedRule(Requirements);
+		return Rule && Rule->MeansSpeakerDidIt();
+	}
+
+	bool AnyRefersToDeed(TConstArrayView<TInstancedStruct<FNarrativeRequirement>> Requirements)
+	{
+		return FindDeedRule(Requirements) != nullptr;
 	}
 
 #if WITH_EDITOR

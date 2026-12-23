@@ -11,7 +11,8 @@ namespace
 	/* 3: dialog pairs carry their line affinities. */
 	/* 4 (B0): roots and their accounts. 3 and earlier load with none. */
 	/* 5: dialog pairs carry the once-per-addressee cards said. */
-	constexpr int32 CheckpointVersion = 5;
+	/* 6 (B0-G to I): dialog pairs carry their last line's deed and named doer; events use envelope 2. */
+	constexpr int32 CheckpointVersion = 6;
 	constexpr int32 MaxRecords = 1000000;
 	struct FCheckpointReader : FMemoryReader
 	{
@@ -84,6 +85,18 @@ namespace
 			Record(Ar, Value);
 		}
 	}
+
+	/* Envelope 1 to 2 only added what a fact is about: nothing, for one written before lines could say. */
+	void UpgradeEnvelopes(TArray<FNarrativeEvent>& Pending)
+	{
+		for (FNarrativeEvent& Fact : Pending)
+		{
+			if (Fact.EnvelopeVersion == 1)
+			{
+				Fact.EnvelopeVersion = FNarrativeEvent::SchemaVersion;
+			}
+		}
+	}
 }
 
 void FNarrativeCampaign::SerializeCheckpoint(FArchive& Ar)
@@ -140,7 +153,12 @@ void FNarrativeCampaign::SerializeCheckpoint(FArchive& Ar)
 		{
 			int64 Tick = 0;
 			Ar << Tick;
-			Events(Ar, Ingress.FindOrAdd(Tick));
+			TArray<FNarrativeEvent>& Pending = Ingress.FindOrAdd(Tick);
+			Events(Ar, Pending);
+			if (Version < 6)
+			{
+				UpgradeEnvelopes(Pending);
+			}
 		}
 	}
 	else
@@ -172,6 +190,10 @@ void FNarrativeCampaign::SerializeCheckpoint(FArchive& Ar)
 			{
 				Ar << Pair.SpentCards;
 			}
+			if (Version >= 6)
+			{
+				Ar << Pair.LastAboutRoot << Pair.LastNamedDoer.Guid << Pair.LinesSinceLast;
+			}
 		}
 	}
 	else
@@ -180,6 +202,7 @@ void FNarrativeCampaign::SerializeCheckpoint(FArchive& Ar)
 		{
 			Ar << Entry.Key.Key.Guid << Entry.Key.Value.Guid << Entry.Value.Opportunities << Entry.Value.RecentOffers << Entry.Value.LineAffinities;
 			Ar << Entry.Value.SpentCards;
+			Ar << Entry.Value.LastAboutRoot << Entry.Value.LastNamedDoer.Guid << Entry.Value.LinesSinceLast;
 		}
 	}
 

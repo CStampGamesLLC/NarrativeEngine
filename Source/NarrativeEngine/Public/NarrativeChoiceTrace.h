@@ -30,6 +30,10 @@ struct NARRATIVEENGINE_API FNarrativeChoiceTraceCard
 	FString IllegalCheckName;
 	FString IllegalDetail;
 
+	/** The remembered deed that makes the card legal and that it would be about (TDD B0-E), and its label. 0: none. */
+	uint64 DeedRoot = 0;
+	FString DeedLabel;
+
 	/** TierOf(σ): rarity and the Effort it costs. */
 	FString Tier;
 	int32 Effort = 0;
