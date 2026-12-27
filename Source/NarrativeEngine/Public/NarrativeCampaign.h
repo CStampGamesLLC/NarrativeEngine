@@ -7,7 +7,9 @@
 #include "NarrativeIds.h"
 #include "NarrativeMind.h"
 #include "NarrativeParty.h"
+#include "NarrativePlaces.h"
 #include "NarrativeRoot.h"
+#include "NarrativeWord.h"
 
 class UNarrativeEntityDef;
 
@@ -79,6 +81,13 @@ struct NARRATIVEENGINE_API FNarrativeCampaignStats
 	/* Roots refused because the store held MaxRoots, and accounts refused because their holder held MaxRootsPerHolder. */
 	int32 RefusedRoots = 0;
 	int32 RefusedAccounts = 0;
+	/* Word (Pattern 23): tellings that set out, held back a second by the rate, refused for want of room, and arrived after
+	 * their root's horizon or to no one who could hear. */
+	int64 TellsSent = 0;
+	int64 TellsDelayed = 0;
+	int64 TellsRefused = 0;
+	int64 TellsStale = 0;
+	int32 RootsExpired = 0;
 };
 
 /**
@@ -220,6 +229,12 @@ public:
 	/** The committed decision of Observer about Subject. Never draws, decides or advances time. */
 	FNarrativeRelationSnapshot ReadRelation(const FNarrativeEntityId& Observer, const FNarrativeEntityId& Subject) const;
 
+	/**
+	 * Whether Observer would do for Subject what Gate (a Gate.* tag) guards: its committed affinity plus Sway against the
+	 * gate on its sheet, else DefaultGate, plus Resistance. Sway is what this asking adds, Resistance what stands against it.
+	 */
+	FNarrativeWillingness ReadWillingness(const FNarrativeEntityId& Observer, const FNarrativeEntityId& Subject, FName Gate, double DefaultGate, double Sway = 0.0, double Resistance = 0.0) const;
+
 	bool HasMind(const FNarrativeEntityId& Observer) const { return Minds.Contains(Observer); }
 	const FNarrativeMind* FindMind(const FNarrativeEntityId& Observer) const { return Minds.Find(Observer); }
 	const TMap<FNarrativeEntityId, FNarrativeMind>& GetMinds() const { return Minds; }
@@ -341,6 +356,41 @@ public:
 	}
 #pragma endregion
 
+#pragma region Places
+	/** The authored graph, installed whole. Whoever was in a place it doesn't have is nowhere. Closed doors stay closed. */
+	void SetPlaceGraph(const FNarrativePlaceGraph& InGraph);
+	const FNarrativePlaceGraph& GetPlaceGraph() const { return PlaceGraph; }
+
+	/** Id is in Place now. False when either is unknown; None is nowhere. */
+	bool SetEntityPlace(const FNarrativeEntityId& Id, FName Place);
+
+	/** Opens or closes every link through Door. Word already on its way arrives. */
+	void SetDoorOpen(FName Door, bool bOpen);
+	bool IsDoorOpen(FName Door) const { return !ClosedDoors.Contains(Door); }
+#pragma endregion
+
+#pragma region Word of deeds
+	/** How word travels, and whether it does. Turning it on gives everyone with something to tell their chances to. */
+	void SetWordSettings(const FNarrativeWordSettings& InSettings);
+	const FNarrativeWordSettings& GetWordSettings() const { return Word; }
+
+	/** Work owed at later ticks, soonest first. For inspectors and tests. */
+	TArray<FNarrativeScheduledWork> GetScheduledWork() const;
+	int32 GetTellsUnderWay() const { return TellsUnderWay.Num(); }
+
+	/**
+	 * How Holder came to know RootId: each telling, from the first witness to them. Empty when they know it first hand, or
+	 * don't. False when a step is missing (told before records were kept).
+	 */
+	bool TraceWord(const FNarrativeEntityId& Holder, uint64 RootId, TArray<FNarrativeReportRecord>& OutSteps) const;
+
+	/** TraceWord in words: the deed, who told whom, where and when. */
+	FString DescribeWord(const FNarrativeEntityId& Holder, uint64 RootId) const;
+
+	/** How much Holder has RootId to tell now. */
+	double ReadSalience(const FNarrativeAccount& Account, int64 Tick) const;
+#pragma endregion
+
 #pragma region Dialog
 	/** The pair's next opportunity index, advancing the counter: once per hand, Think, reply or bark (TDD Pattern 9). */
 	uint64 TakeOpportunity(const FNarrativeEntityId& Speaker, const FNarrativeEntityId& Addressee);
@@ -429,7 +479,7 @@ public:
 	void SetBetrayalStrength(float J) { BetrayalStrength = FMath::Max(0.f, J); }
 
 	/** The player's own character: never departs by betrayal or death. Invalid clears it. */
-	void SetPartyPlayerCharacter(const FNarrativeEntityId& Id) { Party.PlayerCharacter = Id; }
+	void SetPartyPlayerCharacter(const FNarrativeEntityId& Id);
 
 	/** Who perceived a deed the campaign itself commits (a betrayal): the game's perception rules append witnesses to the
 	 * fact's recipients. Unset, only the participants value it. Configuration, kept across Reset and loads. */
@@ -513,12 +563,58 @@ private:
 	 * out to be: a caught lie a Deception, an accepted admission a Confession, anything else no deed. Never reads the truth.
 	 */
 	void ReconcileClaim(int64 Tick, FNarrativeEvent& Claim);
-	/** Whether Account already says what Claim does. A denial agrees with any account that doesn't blame the one denying. */
-	bool DoesAccountAgree(const FNarrativeAccount& Account, const FNarrativeEvent& Claim) const;
-	/** Account now says what Claim does, at Confidence; what it said before is kept as superseded. */
-	static void ReviseAccount(FNarrativeAccount& Account, const FNarrativeEvent& Claim, float Confidence, int64 Tick);
+	/** A report arrives: its listener's account is formed, confirmed, revised or stands. OutWeight is what the word is worth to them. */
+	void ReconcileReport(int64 Tick, FNarrativeEvent& Report, double& OutWeight);
+	/**
+	 * Listener's account of Root against Said, which they can hear: formed, made surer, revised or left. A
+	 * disagreement with what they saw is Caught. Never reads the truth.
+	 */
+	ENarrativeClaimResult WeighWord(int64 Tick, const FNarrativeMind& Listener, FNarrativeRoot& Root, const FNarrativeTestimony& Said);
+	/** The deed Report tells of, as its listener values it: done by whom they were told. False when it moves them no further. */
+	bool MakeRetoldDeed(const FNarrativeEvent& Report, FNarrativeEvent& OutDeed) const;
+
+	/** Everything due at Tick. */
+	void RunScheduledWork(int64 Tick);
+	void Schedule(const FNarrativeScheduledWork& Work);
+	/** Holder has a chance to pass something on at Tick, and is given its next one while it has anything to tell. */
+	void TakeTellChance(int64 Tick, const FNarrativeEntityId& Holder);
+	/** Whether as much word as may set out in the game second Second has. */
+	bool IsTellRateSpent(int64 Second) const;
+	/** Teller tells someone in reach of Root if the draw Whether falls to it, Whom picking the listener. False: another story may be told instead. */
+	bool TellStory(int64 Tick, const FNarrativeEntityId& Teller, FNarrativeRoot& Root, double Salience, double Whether, double Whom);
+	void ScheduleChance(const FNarrativeEntityId& Holder, int64 DueTick);
+	/** Holder's next chance after Tick, unless one is scheduled or it has nothing to tell. */
+	void ScheduleTell(const FNarrativeEntityId& Holder, int64 Tick);
+	/** A chance for everyone with something to tell and none scheduled, and a horizon for every root without one. */
+	void ScheduleMissingWork();
+	/** Root is retold until the horizon from Tick on, and expires after it. Nothing while word doesn't travel. */
+	void SetHorizon(FNarrativeRoot& Root, int64 Tick);
+	/** Teller's word of Root, which has Salience to them, sets out for Listener. */
+	void SendWord(int64 Tick, const FNarrativeEntityId& Teller, const FNarrativeRoot& Root, const FNarrativeAccount& Account, double Salience, const FNarrativeEntityId& Listener, int64 TravelTicks);
+	/** A living mind, not the player's own character: that one speaks only when the player says so. */
+	bool CanTell(const FNarrativeEntityId& Holder) const;
+	/** Whether Holder still has RootId to tell at Tick, and how much. */
+	bool IsNews(const FNarrativeEntityId& Holder, uint64 RootId, int64 Tick, double& OutSalience) const;
+	/** Everything Holder has to tell at Tick with its salience, what matters most first. */
+	void GatherNews(const FNarrativeEntityId& Holder, int64 Tick, TArray<TPair<uint64, double>>& OutNews) const;
+	/** Those Teller may meet from where it is, and could tell Root to, by id, with the ticks word takes to each. */
+	void GatherListeners(const FNarrativeEntityId& Teller, const FNarrativeRoot& Root, TArray<TPair<FNarrativeEntityId, int64>>& OutListeners) const;
+	/** How much whoever perceived Root has it to tell. */
+	double DeedSalience(const FNarrativeRoot& Root) const;
+	/** Account, already on its root, is news to its holder from Tick on: how much they have it to tell, and a chance to. */
+	void GiveNews(FNarrativeAccount& Account, double Salience, int64 Tick);
+	void ExpireRoot(int64 Tick, uint64 RootId);
+	/** Whether Root outlives its horizon: the party's own history, or what a kept root is about. */
+	bool IsKeptPastHorizon(const FNarrativeRoot& Root) const;
+	/** TellsUnderWay and TellsScheduled from what was loaded. */
+	void RebuildWordIndex();
+
+	/** Whether Account already says what Said does. A denial agrees with any account that doesn't blame the one denying. */
+	bool DoesAccountAgree(const FNarrativeAccount& Account, const FNarrativeTestimony& Said) const;
+	/** Account now says what Said does, as sure as it was worth; what it said before is kept as superseded. */
+	static void ReviseAccount(FNarrativeAccount& Account, const FNarrativeTestimony& Said);
 	/** Puts Account in Root, by holder, and in its holder's index. */
-	void AddAccount(FNarrativeRoot& Root, FNarrativeAccount&& Account);
+	FNarrativeAccount& AddAccount(FNarrativeRoot& Root, FNarrativeAccount&& Account);
 	/** A line committed: the pair remembers what it was about, and both directions count it. */
 	void RecordSaidLine(const FNarrativeEvent& Line);
 	/** Adds Candidate to Knowers unless they are unset or listed already. */
@@ -638,4 +734,19 @@ private:
 	/* Configuration, not truth (SetRootBudgets). */
 	int32 RootBudget = DefaultRootBudget;
 	int32 RootsPerHolderBudget = DefaultRootsPerHolderBudget;
+
+	/* Places (Pattern 22): the authored graph as installed, and which doors are shut. Saved and hashed. */
+	FNarrativePlaceGraph PlaceGraph;
+	TSet<FName> ClosedDoors;
+
+	/* Work owed later, a heap by FNarrativeScheduledWork's order. Saved and hashed. */
+	TArray<FNarrativeScheduledWork> ScheduledWork;
+	/* Tellings that set out in the game second TellSecond, against the rate. Saved and hashed: it decides who waits. */
+	int64 TellSecond = -1;
+	int32 TellsThisSecond = 0;
+	/* Derived: (root, listener) with word under way, one at a time, and holders with a chance scheduled. */
+	TSet<TPair<uint64, FNarrativeEntityId>> TellsUnderWay;
+	TSet<FNarrativeEntityId> TellsScheduled;
+	/* Configuration, not truth (SetWordSettings). */
+	FNarrativeWordSettings Word;
 };

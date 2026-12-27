@@ -580,9 +580,59 @@ EDataValidationResult UNarrativeDialogDef::IsDataValid(FDataValidationContext& C
 }
 #endif
 
+TConstArrayView<FNarrativeMechanic> FNarrativeMechanic::All()
+{
+	using P = ENarrativeOutcomePolicy;
+	// EndDialog last: any mechanic's card may also close the drawer, and its outcome is still the mechanic's.
+	static const FNarrativeMechanic Mechanics[] = {
+		{TEXT("GiveItem"), P::Gift, TEXT("Dialog.Family.Item.Give"), TEXT("gift")},
+		{TEXT("Recruit"), P::Recruit, TEXT("Dialog.Family.Recruit"), TEXT("recruit")},
+		{TEXT("RequestItem"), P::RequestItem, TEXT("Dialog.Family.Item.Request"), TEXT("item request")},
+		{TEXT("EndDuel"), P::EndDuel, TEXT("Dialog.Family.Duel.Yield"), TEXT("end duel")},
+		{TEXT("Duel"), P::Duel, TEXT("Dialog.Family.Duel"), TEXT("duel")},
+		{TEXT("Quest"), P::Quest, nullptr, TEXT("quest")},
+		{TEXT("Reason"), P::Reason, TEXT("Dialog.Family.Reason"), TEXT("reason")},
+		// Owning up, blaming and denying are different ideas: any family may claim.
+		{TEXT("Claim"), P::Claim, nullptr, TEXT("claim"), true},
+		{TEXT("SeeWares"), P::SeeWares, TEXT("Dialog.Family.SeeWares"), TEXT("see wares")},
+		{TEXT("EndDialog"), P::Farewell, TEXT("Dialog.Family.Depart"), TEXT("farewell")},
+	};
+	return Mechanics;
+}
+
+const FNarrativeMechanic* FNarrativeMechanic::FindByTag(const FString& TagName)
+{
+	FString Tag;
+	if (!TagName.Split(TagPrefix, nullptr, &Tag))
+	{
+		return nullptr;
+	}
+
+	return All().FindByPredicate([&Tag](const FNarrativeMechanic& Mechanic)
+	{
+		return Tag == Mechanic.Tag;
+	});
+}
+
+const TCHAR* LexToString(ENarrativeOutcomePolicy Policy)
+{
+	const FNarrativeMechanic* Found = FNarrativeMechanic::All().FindByPredicate([Policy](const FNarrativeMechanic& Mechanic)
+	{
+		return Mechanic.Policy == Policy;
+	});
+	return Found ? Found->Name : TEXT("line");
+}
+
+double FNarrativeMindSheet::GetGate(FName Gate, double Default) const
+{
+	const FGameplayTag GateTag = FGameplayTag::RequestGameplayTag(Gate, /*ErrorIfNotFound*/ false);
+	const float* Authored = Gates.Find(GateTag);
+	return Authored ? *Authored : Default;
+}
+
 bool UNarrativeDialogDef::IsMechanic() const
 {
-	return HasTagUnder(AbilityTags, TEXT("Dialog.Mechanic."));
+	return HasTagUnder(AbilityTags, FNarrativeMechanic::TagPrefix);
 }
 
 ENarrativeOutcomePolicy UNarrativeDialogDef::GetOutcomePolicy() const
@@ -591,44 +641,21 @@ ENarrativeOutcomePolicy UNarrativeDialogDef::GetOutcomePolicy() const
 	{
 		return OutcomePolicy;
 	}
-	if (HasTagUnder(AbilityTags, TEXT("Dialog.Mechanic.GiveItem")))
+
+	if (!IsMechanic())
 	{
-		return ENarrativeOutcomePolicy::Gift;
+		return ENarrativeOutcomePolicy::Line;
 	}
-	if (HasTagUnder(AbilityTags, TEXT("Dialog.Mechanic.Recruit")))
+
+	for (const FNarrativeMechanic& Mechanic : FNarrativeMechanic::All())
 	{
-		return ENarrativeOutcomePolicy::Recruit;
+		const FString Prefix = FString(FNarrativeMechanic::TagPrefix) + Mechanic.Tag;
+		if (HasTagUnder(AbilityTags, *Prefix))
+		{
+			return Mechanic.Policy;
+		}
 	}
-	if (HasTagUnder(AbilityTags, TEXT("Dialog.Mechanic.RequestItem")))
-	{
-		return ENarrativeOutcomePolicy::RequestItem;
-	}
-	// Before EndDialog: a duel card may also close the drawer, and its outcome is still the duel.
-	if (HasTagUnder(AbilityTags, TEXT("Dialog.Mechanic.EndDuel")))
-	{
-		return ENarrativeOutcomePolicy::EndDuel;
-	}
-	if (HasTagUnder(AbilityTags, TEXT("Dialog.Mechanic.Duel")))
-	{
-		return ENarrativeOutcomePolicy::Duel;
-	}
-	if (HasTagUnder(AbilityTags, TEXT("Dialog.Mechanic.Quest")))
-	{
-		return ENarrativeOutcomePolicy::Quest;
-	}
-	// Before EndDialog too: a Reason card may close the drawer, and its outcome is still the Reason.
-	if (HasTagUnder(AbilityTags, TEXT("Dialog.Mechanic.Reason")))
-	{
-		return ENarrativeOutcomePolicy::Reason;
-	}
-	if (HasTagUnder(AbilityTags, TEXT("Dialog.Mechanic.Claim")))
-	{
-		return ENarrativeOutcomePolicy::Claim;
-	}
-	if (HasTagUnder(AbilityTags, TEXT("Dialog.Mechanic.EndDialog")))
-	{
-		return ENarrativeOutcomePolicy::Farewell;
-	}
+
 	return ENarrativeOutcomePolicy::Line;
 }
 

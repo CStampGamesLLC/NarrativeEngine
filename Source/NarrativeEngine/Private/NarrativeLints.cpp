@@ -158,17 +158,6 @@ namespace NarrativeLints
 
 	void LintMechanics(const UNarrativeDialogDef& Card, TArray<FNarrativeLintIssue>& OutIssues)
 	{
-		static const FString MechanicPrefix(TEXT("Dialog.Mechanic."));
-		// The family each mechanic's card belongs to; the two tag trees are named independently.
-		static const TMap<FString, FString> MechanicFamily = {
-			{TEXT("EndDialog"), TEXT("Dialog.Family.Depart")},
-			{TEXT("GiveItem"), TEXT("Dialog.Family.Item.Give")},
-			{TEXT("Recruit"), TEXT("Dialog.Family.Recruit")},
-			{TEXT("RequestItem"), TEXT("Dialog.Family.Item.Request")},
-			{TEXT("Duel"), TEXT("Dialog.Family.Duel")},
-			{TEXT("EndDuel"), TEXT("Dialog.Family.Duel.Yield")},
-			{TEXT("Reason"), TEXT("Dialog.Family.Reason")},
-		};
 		// Owning up is honest only when the card's requirements say the speaker did it; taking the blame for another is a lie.
 		const bool bClaims = Card.GetOutcomePolicy() == ENarrativeOutcomePolicy::Claim;
 		const bool bOwnsUp = Card.ClaimedDoer == ENarrativeClaimedDoer::Speaker;
@@ -182,27 +171,25 @@ namespace NarrativeLints
 		for (const FGameplayTag& Tag : Card.AbilityTags)
 		{
 			const FString TagName = Tag.ToString();
-			if (!TagName.StartsWith(MechanicPrefix))
+			if (!TagName.StartsWith(FNarrativeMechanic::TagPrefix))
 			{
 				continue;
 			}
 
-			const FString Mechanic = TagName.RightChop(MechanicPrefix.Len());
-			if (Mechanic == TEXT("Claim"))
+			const FNarrativeMechanic* Mechanic = FNarrativeMechanic::FindByTag(TagName);
+			if (Mechanic && Mechanic->bAnyFamily)
 			{
-				// Owning up, blaming and denying are different ideas: any family may claim.
 				continue;
 			}
 
-			const FString* FoundFamily = MechanicFamily.Find(Mechanic);
-			if (!FoundFamily)
+			if (!Mechanic || !Mechanic->Family)
 			{
 				Add(OutIssues, TEXT("L14"), ENarrativeLintSeverity::Warning, Card,
-					FString::Printf(TEXT("Runs %s, which has no family on record: add it to L14's mechanic table."), *TagName));
+					FString::Printf(TEXT("Runs %s, which has no family on record: add it to FNarrativeMechanic::All."), *TagName));
 				continue;
 			}
 
-			const FString& Expected = *FoundFamily;
+			const FString Expected = Mechanic->Family;
 			if (!Card.Family.IsValid())
 			{
 				Add(OutIssues, TEXT("L14"), ENarrativeLintSeverity::Warning, Card,
@@ -212,10 +199,10 @@ namespace NarrativeLints
 			{
 				Add(OutIssues, TEXT("L14"), ENarrativeLintSeverity::Error, Card,
 					FString::Printf(TEXT("Runs %s but means %s: a copied tag? A %s card belongs to %s."),
-						*TagName, *Card.Family.ToString(), *Mechanic, *Expected));
+						*TagName, *Card.Family.ToString(), Mechanic->Tag, *Expected));
 			}
 
-			if (Mechanic == TEXT("GiveItem"))
+			if (Mechanic->Policy == ENarrativeOutcomePolicy::Gift)
 			{
 				if (Card.Stance < 0)
 				{
@@ -228,7 +215,7 @@ namespace NarrativeLints
 						TEXT("A gift with J = 0: its transfer carries the card's J (Pattern 11), so this gift is worth nothing to the receiver."));
 				}
 			}
-			else if (Mechanic == TEXT("Recruit") && Card.Strength > 0.f)
+			else if (Mechanic->Policy == ENarrativeOutcomePolicy::Recruit && Card.Strength > 0.f)
 			{
 				Add(OutIssues, TEXT("L14"), ENarrativeLintSeverity::Warning, Card,
 					FString::Printf(TEXT("J %.2f on the ask: an invitation is a request (J = 0); its ability runs the join."), Card.Strength));

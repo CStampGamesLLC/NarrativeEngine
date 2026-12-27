@@ -15,6 +15,8 @@ enum class ENarrativeRngPurpose : uint8
 	WildCard = 6,
 	/** A reply's real-time presentation delay (TDD D4): the same on replay. */
 	ReplyDelay = 7,
+	/** Passing word on: when, whether and to whom (Pattern 23), by the teller's TellIndex. */
+	Tell = 8,
 };
 
 /**

@@ -9,6 +9,7 @@
 
 class UArchetypeDef;
 class UNarrativeDialogDef;
+class UNarrativeVendorDef;
 
 UCLASS()
 class NARRATIVEENGINE_API UNarrativeEventDef : public UNarrativeDataAsset
@@ -37,7 +38,8 @@ UENUM(BlueprintType)
 enum class ENarrativeOutcomePolicy : uint8
 {
 	/** From the card's mechanic tag: GiveItem a gift, Recruit a recruit, RequestItem an item request, Duel a duel, EndDuel a
-	 * duel called off, Quest a quest handed over, Reason a fight ended by reasoning, Claim a claim about a deed, EndDialog a
+	 * duel called off, Quest a quest handed over, Reason a fight ended by reasoning, Claim a claim about a deed, SeeWares a
+	 * vendor asked to show its wares, EndDialog a
 	 * farewell, else a line. */
 	Auto,
 	/** The line carries the deed, as every card without a mechanic does. */
@@ -78,7 +80,39 @@ enum class ENarrativeOutcomePolicy : uint8
 	 * what the listener knows, as the line's child, and a lie they can see through is a Deception worth CaughtStrength.
 	 */
 	Claim,
+	/**
+	 * Asks a vendor to show its wares (TDD B0). Legal toward anyone whose entity definition names a Vendor; it answers from
+	 * what it knows of the speaker and how it feels about them. The line carries its own J like any line.
+	 */
+	SeeWares,
 };
+
+/**
+ * One mechanic a card can run, everywhere it is told apart: adding one is an outcome policy, a row of All, and its tags.
+ */
+struct NARRATIVEENGINE_API FNarrativeMechanic
+{
+	/* What an ability tag says after Dialog.Mechanic. */
+	const TCHAR* Tag = nullptr;
+	ENarrativeOutcomePolicy Policy = ENarrativeOutcomePolicy::Line;
+	/* The family its cards belong to (lint L14); the two tag trees are named independently. Null: none is on record. */
+	const TCHAR* Family = nullptr;
+	/* Its outcome in traces. */
+	const TCHAR* Name = nullptr;
+	/* Its cards are of any family. */
+	bool bAnyFamily = false;
+
+	/** Every mechanic, in the order Auto tries them: the first one a card is tagged with is its outcome. */
+	static TConstArrayView<FNarrativeMechanic> All();
+
+	/** The mechanic an ability tag's name runs, or null when it runs none on record. */
+	static const FNarrativeMechanic* FindByTag(const FString& TagName);
+
+	static constexpr const TCHAR* TagPrefix = TEXT("Dialog.Mechanic.");
+};
+
+/** A policy as traces name it. */
+NARRATIVEENGINE_API const TCHAR* LexToString(ENarrativeOutcomePolicy Policy);
 
 /** Whom a Claim card says did the deed. */
 UENUM(BlueprintType)
@@ -213,6 +247,9 @@ struct NARRATIVEENGINE_API FNarrativeMindSheet
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mind|Gates", meta = (Categories = "Gate"))
 	TMap<FGameplayTag, float> Gates;
 
+	/** θ of Gate (a Gate.* tag) for this character, or Default where its sheet sets none. */
+	double GetGate(FName Gate, double Default) const;
+
 	/** Detailed relations this mind keeps; the least recently touched unprotected one is forgotten first (§4.1). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mind|Capacity", meta = (ClampMin = "1"))
 	int32 RelationCapacity = 48;
@@ -263,6 +300,10 @@ public:
 	/** What a line calls it: "cart" for Rick's cart ("You destroyed my {Deed.Target}?!"), "krugs" for a krug. Empty: its name. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Dialog")
 	FText SpokenName;
+
+	/** What it sells, and to whom it won't. Set, this character is a vendor. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Dialog")
+	TObjectPtr<UNarrativeVendorDef> Vendor;
 
 	/** SpokenName, or whatever name the game authors elsewhere. Empty when there is none. */
 	virtual FText GetSpokenName() const { return SpokenName; }

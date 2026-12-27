@@ -61,6 +61,11 @@ enum class ENarrativeEventKind : uint8
 	Deception,
 	/* A claim that owned up to the deed, and wasn't doubted: the card's authored meaning. */
 	Confession,
+	/*
+	 * Word of a deed reaching someone (Pattern 23): Instigator tells Target what they hold of AboutRoot, as they held it when
+	 * it set out (SentTick). No deed itself: its listener values the deed it tells of, once, by the report's weight.
+	 */
+	Report,
 };
 
 UENUM()
@@ -132,8 +137,9 @@ struct NARRATIVEENGINE_API FNarrativeEvent
 {
 	GENERATED_BODY()
 
-	static constexpr int32 SchemaVersion = 2;
+	static constexpr int32 SchemaVersion = 3;
 
+	/* 3 (B0): Hops, ToPlace, SentTick and Salience. */
 	/* 2 (B0-G): AboutRoot, NamedDoer and NamedGroup. A pending fact written as 1 loads with none (it was about no deed). */
 	/* The envelope layout this record was written in; the commit refuses any other (TDD §6). */
 	UPROPERTY()
@@ -245,7 +251,21 @@ struct NARRATIVEENGINE_API FNarrativeEvent
 	UPROPERTY()
 	uint64 LineValuationUnitId = 0;
 
-	/* A claim's result, set as it commits. */
+	/* A report's: retellings from the deed, this one included; where it was headed (Place is where it set out); and when. */
+	UPROPERTY()
+	int32 Hops = 0;
+
+	UPROPERTY()
+	FName ToPlace;
+
+	UPROPERTY()
+	int64 SentTick = 0;
+
+	/* ... and how much its teller had it to tell then: what they tell others meanwhile doesn't fade it on the way. */
+	UPROPERTY()
+	float Salience = 0.f;
+
+	/* A claim's or a report's result, set as it commits. */
 	UPROPERTY()
 	ENarrativeClaimResult ClaimResult = ENarrativeClaimResult::None;
 #pragma endregion

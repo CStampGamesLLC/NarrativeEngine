@@ -74,6 +74,10 @@ struct NARRATIVEENGINE_API FNarrativeEntityRecord
 	UPROPERTY()
 	ENarrativeLifeState LifeState = ENarrativeLifeState::Alive;
 
+	/* The region it was last seen in (FNarrativePlaceGraph). None: nowhere word can reach it. */
+	UPROPERTY()
+	FName Place;
+
 	/* Minds relate only to individuals; objects and shared kinds stay on the faction tables. From the definition. */
 	UPROPERTY()
 	bool bIndividual = true;
@@ -362,6 +366,10 @@ struct NARRATIVEENGINE_API FNarrativeMind
 	UPROPERTY()
 	TArray<FNarrativeValuationRecord> RecentValuations;
 
+	/* Chances to tell something taken so far: the index that keys the next one's draws (Pattern 23). */
+	UPROPERTY()
+	int64 TellIndex = 0;
+
 	/* Optional relations refused because protected ones filled the budget: a capacity failure. */
 	UPROPERTY()
 	int32 CapacityFailures = 0;
@@ -398,6 +406,31 @@ struct NARRATIVEENGINE_API FNarrativeRelationSnapshot
 	double Regard = 0.0;
 	bool bTellActive = false;
 	bool bWarningSeen = false;
+};
+
+/** Whether a mind would do something for someone. What to make of Undecided is the asker's: most take it for a no, a vendor for a yes. */
+enum class ENarrativeWilling : uint8
+{
+	/* No mind, or it hasn't made up its mind about them. */
+	Undecided,
+	Unwilling,
+	Willing,
+};
+
+/**
+ * ReadWillingness's answer: a mind's committed affinity toward someone against one of its gates. Hostility isn't judged
+ * here: a stance holds inside its band while the affinity moves on, so an asker it matters to reads Relation.Stance.
+ */
+struct NARRATIVEENGINE_API FNarrativeWillingness
+{
+	ENarrativeWilling Answer = ENarrativeWilling::Undecided;
+	FNarrativeRelationSnapshot Relation;
+	/* What was compared, Reading against Required. */
+	double Reading = 0.0;
+	double Required = 0.0;
+
+	bool IsWilling() const { return Answer == ENarrativeWilling::Willing; }
+	bool IsHostile() const { return Relation.Stance == ENarrativeStance::Hostile; }
 };
 
 /**

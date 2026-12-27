@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Algo/BinarySearch.h"
 #include "CoreMinimal.h"
 #include "NarrativeEvent.h"
 #include "NarrativeIds.h"
@@ -80,6 +81,17 @@ struct NARRATIVEENGINE_API FNarrativeAccount
 	UPROPERTY()
 	uint64 DoubtedClaimId = 0;
 
+	/* The report or claim this version came from (FNarrativeRoot::Reports). 0: first hand, or told before these were kept. */
+	UPROPERTY()
+	uint64 ReportId = 0;
+
+	/* How much this holder has it to tell, as of SalienceTick: it fades, and halves each time they tell it (Pattern 23). */
+	UPROPERTY()
+	float Salience = 0.f;
+
+	UPROPERTY()
+	int64 SalienceTick = 0;
+
 	/* Whether it blames anyone, one entity or a kind of them. */
 	bool NamesDoer() const { return BelievedDoer.IsValid() || BelievedGroup.IsValid(); }
 
@@ -132,9 +144,97 @@ struct NARRATIVEENGINE_API FNarrativeRootPayload
 	UPROPERTY()
 	uint64 AboutRoot = 0;
 
+	/*
+	 * What the deed meant, as it was valued (FNarrativeEvent): a listener values it by these once, through the same
+	 * valuation unit its witnesses used. A root saved before these were kept has a strength of 0, and moves no one.
+	 */
+	UPROPERTY()
+	float Strength = 0.f;
+
+	UPROPERTY()
+	int32 Stance = 0;
+
+	UPROPERTY()
+	FVectorND Location;
+
+	UPROPERTY()
+	FNarrativeMask Mask;
+
+	UPROPERTY()
+	float TargetMass = 1.f;
+
+	UPROPERTY()
+	uint64 ValuationUnitId = 0;
+
 	/* For the Mind panel and trace. */
 	UPROPERTY()
 	FString Label;
+};
+
+/** One telling that gave its listener the account they hold, or changed it: a step of how word travelled (Pattern 23). */
+USTRUCT()
+struct NARRATIVEENGINE_API FNarrativeReportRecord
+{
+	GENERATED_BODY()
+
+	/* The report's or claim's event id. */
+	UPROPERTY()
+	uint64 ReportId = 0;
+
+	/* The record the teller had it from when they told it. 0: first hand. Always an earlier one, so a chain ends. */
+	UPROPERTY()
+	uint64 ParentId = 0;
+
+	UPROPERTY()
+	FNarrativeEntityId Teller;
+
+	UPROPERTY()
+	FNarrativeEntityId Listener;
+
+	UPROPERTY()
+	FName FromPlace;
+
+	UPROPERTY()
+	FName ToPlace;
+
+	UPROPERTY()
+	int64 SentTick = 0;
+
+	UPROPERTY()
+	int64 ArrivedTick = 0;
+
+	UPROPERTY()
+	int32 Hops = 0;
+
+	bool CrossedLink() const { return FromPlace != ToPlace; }
+};
+
+/**
+ * Someone's word on who did a deed, as its listener weighs it: a line's claim, or a report that travelled (TDD B0-I,
+ * Pattern 23). Only what was said, and how much it is worth to them; never the truth.
+ */
+struct NARRATIVEENGINE_API FNarrativeTestimony
+{
+	/* Who told whom, where and when: kept on the root when it gives the listener their account, or changes it. */
+	FNarrativeReportRecord Step;
+
+	/* Who is said to have done it, one entity or a kind of them. */
+	FNarrativeEntityId NamedDoer;
+	FSoftObjectPath NamedGroup;
+
+	/* It names no one because its teller denies it ("it wasn't me"), not because they can't say. */
+	bool bDenial = false;
+
+	/* What the word is worth to the listener. */
+	float Confidence = 0.f;
+
+	/* How much the teller had it to tell as they told it. */
+	float Salience = 0.f;
+
+	bool NamesDoer() const { return NamedDoer.IsValid() || NamedGroup.IsValid(); }
+
+	/** What Words says, heard where and when it was said. The rest is the caller's to fill in. */
+	static FNarrativeTestimony FromWords(const FNarrativeEvent& Words, int64 ArrivedTick);
 };
 
 /**
@@ -158,7 +258,7 @@ struct NARRATIVEENGINE_API FNarrativeRoot
 	UPROPERTY()
 	float Salience = 0.f;
 
-	/* Past this tick it is no longer retold. MAX_int64: never (expiry is B0's W03). */
+	/* Past this tick it is no longer retold, and is forgotten unless it is the party's own. MAX_int64: never. */
 	UPROPERTY()
 	int64 HorizonTick = MAX_int64;
 
@@ -169,8 +269,24 @@ struct NARRATIVEENGINE_API FNarrativeRoot
 	UPROPERTY()
 	TArray<FNarrativeAccount> Accounts;
 
+	/* How word of it travelled, oldest first. */
+	UPROPERTY()
+	TArray<FNarrativeReportRecord> Reports;
+
+	const FNarrativeReportRecord* FindReport(uint64 ReportId) const
+	{
+		return Reports.FindByPredicate([ReportId](const FNarrativeReportRecord& Report) { return Report.ReportId == ReportId; });
+	}
+
 	const FNarrativeAccount* FindAccount(const FNarrativeEntityId& Holder) const
 	{
-		return Accounts.FindByPredicate([&Holder](const FNarrativeAccount& Account) { return Account.Holder == Holder; });
+		const int32 Index = Algo::BinarySearchBy(Accounts, Holder, [](const FNarrativeAccount& Account) { return Account.Holder; });
+		return Index != INDEX_NONE ? &Accounts[Index] : nullptr;
+	}
+
+	FNarrativeAccount* FindAccount(const FNarrativeEntityId& Holder)
+	{
+		const int32 Index = Algo::BinarySearchBy(Accounts, Holder, [](const FNarrativeAccount& Account) { return Account.Holder; });
+		return Index != INDEX_NONE ? &Accounts[Index] : nullptr;
 	}
 };

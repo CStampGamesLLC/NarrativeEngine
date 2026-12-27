@@ -12,7 +12,8 @@ namespace
 	/* 4 (B0): roots and their accounts. 3 and earlier load with none. */
 	/* 5: dialog pairs carry the once-per-addressee cards said. */
 	/* 6 (B0-G to I): dialog pairs carry their last line's deed and named doer; events use envelope 2. */
-	constexpr int32 CheckpointVersion = 6;
+	/* 7 (B0): places, doors and scheduled work; events use envelope 3. */
+	constexpr int32 CheckpointVersion = 7;
 	constexpr int32 MaxRecords = 1000000;
 	struct FCheckpointReader : FMemoryReader
 	{
@@ -86,12 +87,13 @@ namespace
 		}
 	}
 
-	/* Envelope 1 to 2 only added what a fact is about: nothing, for one written before lines could say. */
+	/* Each envelope only added fields an older fact never needed: what it is about (2), how word of it travels (3). */
 	void UpgradeEnvelopes(TArray<FNarrativeEvent>& Pending)
 	{
 		for (FNarrativeEvent& Fact : Pending)
 		{
-			if (Fact.EnvelopeVersion == 1)
+			const bool bOlder = Fact.EnvelopeVersion >= 1 && Fact.EnvelopeVersion < FNarrativeEvent::SchemaVersion;
+			if (bOlder)
 			{
 				Fact.EnvelopeVersion = FNarrativeEvent::SchemaVersion;
 			}
@@ -155,7 +157,7 @@ void FNarrativeCampaign::SerializeCheckpoint(FArchive& Ar)
 			Ar << Tick;
 			TArray<FNarrativeEvent>& Pending = Ingress.FindOrAdd(Tick);
 			Events(Ar, Pending);
-			if (Version < 6)
+			if (Version < 7)
 			{
 				UpgradeEnvelopes(Pending);
 			}
@@ -257,6 +259,28 @@ void FNarrativeCampaign::SerializeCheckpoint(FArchive& Ar)
 	else if (Ar.IsLoading())
 	{
 		Roots.Reset();
+	}
+
+	// Places and what is owed later. Older saves had neither; the game installs its graph after the load either way.
+	if (Version >= 7)
+	{
+		Record(Ar, PlaceGraph);
+		Ar << ClosedDoors << TellSecond << TellsThisSecond;
+
+		const int32 WorkCount = Count(Ar, ScheduledWork.Num());
+		if (Ar.IsLoading())
+		{
+			ScheduledWork.SetNum(WorkCount);
+		}
+		for (FNarrativeScheduledWork& Work : ScheduledWork)
+		{
+			if (Ar.IsError())
+			{
+				break;
+			}
+
+			Record(Ar, Work);
+		}
 	}
 }
 
@@ -378,6 +402,17 @@ bool FNarrativeCampaign::ImportCheckpoint(const TArray<uint8>& Bytes, FString& E
 			}
 		}
 	}
+	for (const FNarrativeScheduledWork& Work : Candidate.ScheduledWork)
+	{
+		const bool bTell = Work.Kind == ENarrativeWorkKind::Tell;
+		const bool bNamed = bTell ? Candidate.Minds.Contains(Work.Holder) : Work.RootId != 0;
+		const bool bAhead = Work.DueTick > Candidate.Clock.GetFrontier();
+		if (!bNamed || !bAhead)
+		{
+			Error = TEXT("Campaign checkpoint contains invalid scheduled work.");
+			return false;
+		}
+	}
 	Header = MoveTemp(Candidate.Header);
 	Clock = MoveTemp(Candidate.Clock);
 	Entities = MoveTemp(Candidate.Entities);
@@ -391,6 +426,15 @@ bool FNarrativeCampaign::ImportCheckpoint(const TArray<uint8>& Bytes, FString& E
 	Roots = MoveTemp(Candidate.Roots);
 	RebuildRootIndex();
 	Party = MoveTemp(Candidate.Party);
+	PlaceGraph = MoveTemp(Candidate.PlaceGraph);
+	ClosedDoors = MoveTemp(Candidate.ClosedDoors);
+	TellSecond = Candidate.TellSecond;
+	TellsThisSecond = Candidate.TellsThisSecond;
+	ScheduledWork = MoveTemp(Candidate.ScheduledWork);
+	ScheduledWork.Heapify();
+	RebuildWordIndex();
+	// A save from before word travelled, or from a preset without it, has none scheduled.
+	ScheduleMissingWork();
 	PartyNotices.Reset();
 	DuelNotices.Reset();
 	// A tell against a member whose world warning was seen before the save plays again before anyone strikes (Pattern 21).
