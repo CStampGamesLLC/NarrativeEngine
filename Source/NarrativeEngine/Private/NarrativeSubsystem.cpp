@@ -595,6 +595,7 @@ TConstArrayView<FNarrativeMechanic> FNarrativeMechanic::All()
 		// Owning up, blaming and denying are different ideas: any family may claim.
 		{TEXT("Claim"), P::Claim, nullptr, TEXT("claim"), true},
 		{TEXT("SeeWares"), P::SeeWares, TEXT("Dialog.Family.SeeWares"), TEXT("see wares")},
+		{TEXT("Spare"), P::Spare, TEXT("Dialog.Family.Spare"), TEXT("spare")},
 		{TEXT("EndDialog"), P::Farewell, TEXT("Dialog.Family.Depart"), TEXT("farewell")},
 	};
 	return Mechanics;

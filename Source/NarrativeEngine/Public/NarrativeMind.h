@@ -189,7 +189,7 @@ struct NARRATIVEENGINE_API FNarrativeAffinityParts
 /**
  * What one mind holds about one entity (spec §4.1; TDD Pattern 12): a diagonal Gaussian belief, the
  * regard ledger entry, the OU state and decision index, and the cached decision every consumer reads.
- * Until P4 the belief stays at its first impression while regard moves.
+ * With learning on (P2) the belief moves with what the subject says; otherwise it stays at its first impression.
  */
 USTRUCT()
 struct NARRATIVEENGINE_API FNarrativeRelation
@@ -199,16 +199,24 @@ struct NARRATIVEENGINE_API FNarrativeRelation
 	UPROPERTY()
 	FNarrativeEntityId Subject;
 
-	/* μ and diag Σ, on the observer's axes. */
+	/* μ and diag Σ, as of BeliefTick: on the observer's axes, and on every axis something said has taught it about. */
 	UPROPERTY()
 	FVectorND Mean;
 
 	UPROPERTY()
 	FVectorND Variance;
 
-	/* Where the belief started, so P4's corrections and the Mind panel can compare. */
+	/* Where the belief started, so the Mind panel can show how far it has come. */
 	UPROPERTY()
 	FVectorND PriorMean;
+
+	/* The tick Variance is aged to. */
+	UPROPERTY()
+	int64 BeliefTick = 0;
+
+	/* Choices of the subject's this belief has learned from. */
+	UPROPERTY()
+	int32 Observations = 0;
 
 	/* R as of RegardTick; decayed lazily. Clipped to ±Loyalty. */
 	UPROPERTY()
@@ -312,6 +320,56 @@ struct NARRATIVEENGINE_API FNarrativeValuationRecord
 	double RegardAfter = 0.0;
 };
 
+/** What a mind expected of one thing someone said, before learning from it (TDD Patterns 14, 25). */
+USTRUCT()
+struct NARRATIVEENGINE_API FNarrativePredictionRecord
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	uint64 EventId = 0;
+
+	UPROPERTY()
+	int64 Tick = 0;
+
+	UPROPERTY()
+	FNarrativeEntityId Actor;
+
+	UPROPERTY()
+	FString Label;
+
+	/* The probability the mind gave it, its surprise S = -ln p, and the surprise it was to expect, H. */
+	UPROPERTY()
+	double Probability = 0.0;
+
+	UPROPERTY()
+	double Surprise = 0.0;
+
+	UPROPERTY()
+	double Entropy = 0.0;
+
+	/* ω. 0: it was expected or not, and taught nothing. */
+	UPROPERTY()
+	double Weight = 0.0;
+
+	/* No account of it: a mechanic, or a card with a private condition. */
+	UPROPERTY()
+	bool bUnknown = false;
+
+	/* The update it was part of: the filter's stage, effective samples and calibration coverage. */
+	UPROPERTY()
+	int32 Stage = 0;
+
+	UPROPERTY()
+	double EffectiveSamples = 0.0;
+
+	UPROPERTY()
+	double Coverage = 1.0;
+
+	/* ΔS = S - H. */
+	double GetCenteredSurprise() const { return Surprise - Entropy; }
+};
+
 /** A mind (spec §4.1; TDD Pattern 12): one observer's sparse, subjective registry. */
 USTRUCT()
 struct NARRATIVEENGINE_API FNarrativeMind
@@ -365,6 +423,10 @@ struct NARRATIVEENGINE_API FNarrativeMind
 	/* The last valuations, newest last. */
 	UPROPERTY()
 	TArray<FNarrativeValuationRecord> RecentValuations;
+
+	/* The last things said to or near it, and what it had expected, newest last. */
+	UPROPERTY()
+	TArray<FNarrativePredictionRecord> RecentPredictions;
 
 	/* Chances to tell something taken so far: the index that keys the next one's draws (Pattern 23). */
 	UPROPERTY()

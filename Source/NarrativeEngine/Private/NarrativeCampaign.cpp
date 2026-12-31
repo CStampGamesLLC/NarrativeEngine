@@ -36,6 +36,7 @@ const TCHAR* LexToString(ENarrativeEventKind Kind)
 	case ENarrativeEventKind::Deception: return TEXT("Deception");
 	case ENarrativeEventKind::Confession: return TEXT("Confession");
 	case ENarrativeEventKind::Report: return TEXT("Report");
+	case ENarrativeEventKind::Mercy: return TEXT("Mercy");
 	default: return TEXT("?");
 	}
 }
@@ -240,6 +241,10 @@ void FNarrativeCampaign::Reset(uint64 Seed)
 	CommittedNotices.Reset();
 	PartyNotices.Reset();
 	DuelNotices.Reset();
+	PredictionNotices.Reset();
+	SubmissionNotices.Reset();
+	Submissions.Reset();
+	Mercies.Reset();
 	DialogPairs.Reset();
 	Roots.Reset();
 	RootsByHolder.Reset();
@@ -1384,6 +1389,7 @@ void FNarrativeCampaign::CommitLayer(int64 Tick, TArrayView<FNarrativeEvent> Fac
 		TArray<FNarrativeValuationRecord> Records;
 	};
 	TArray<FPairBatch> Batches;
+	TArray<FBeliefBatch> BeliefBatches;
 
 	// Every relation this batch reads or writes stays put until the batch is applied: a capacity
 	// eviction mid-gather would drop a deed already counted (TDD Pattern 16).
@@ -1438,6 +1444,8 @@ void FNarrativeCampaign::CommitLayer(int64 Tick, TArrayView<FNarrativeEvent> Fac
 
 		ApplyWorldConsequences(Tick, Fact);
 		CommittedNotices.Add(Fact);
+		// What choosing this says about who chose it, deed or not.
+		GatherEvidence(Tick, Fact, BeliefBatches);
 
 		// Word of a deed is worth what the deed is, to one who took it, by the report's weight (Pattern 23): valued through the
 		// deed's own unit, so whoever saw it or heard it before isn't moved again (MD7).
@@ -1559,7 +1567,13 @@ void FNarrativeCampaign::CommitLayer(int64 Tick, TArrayView<FNarrativeEvent> Fac
 		}
 	}
 
-	// (3) Apply each pair's summed deltas once, then cap: decay to the deed's tick, then add. A unit
+	// (3) Beliefs first, each from the prior it held before this layer; they and regard never read each other here.
+	for (const FBeliefBatch& Batch : BeliefBatches)
+	{
+		ApplyEvidence(Tick, Batch);
+	}
+
+	// (4) Apply each pair's summed deltas once, then cap: decay to the deed's tick, then add. A unit
 	// counts as valued only here, once its effect is committed.
 	for (FPairBatch& Batch : Batches)
 	{
@@ -1637,6 +1651,8 @@ void FNarrativeCampaign::ApplyWorldConsequences(int64 Tick, const FNarrativeEven
 			// The dead keep their place in the party (its portrait shows the death); they never betray or leave it on their
 			// own. A duel the victim fought is over.
 			EndDuel(Victim->Id, ENarrativeDuelEnd::Died);
+			EndSubmission(Victim->Id, ENarrativeSubmissionEnd::Finished);
+			Mercies.RemoveAll([Victim](const FNarrativeSubmission& Mercy) { return Mercy.Loser == Victim->Id; });
 		}
 		break;
 
@@ -1732,6 +1748,10 @@ void FNarrativeCampaign::Decide(FNarrativeMind& Mind, FNarrativeRelation& Relati
 	const FNarrativeMindSheet& Sheet = Mind.Sheet;
 
 	AdvanceNoise(Mind, Relation, Tick);
+	if (Learning.bEnabled)
+	{
+		AgeBelief(Mind, Relation, Tick);
+	}
 
 	const double RegardNow = NarrativeMath::DecayRegard(Relation.Regard, NarrativeTime::ToSeconds(Tick - Relation.RegardTick), Sheet.RegardMemory);
 	const double Affinity = ComputeAffinity(Mind, Relation, RegardNow, Relation.Parts);
@@ -1899,6 +1919,7 @@ FNarrativeRelation* FNarrativeCampaign::EnsureRelation(FNarrativeMind& Mind, con
 	Relation.RegardTick = Tick;
 	Relation.NoiseTick = Tick;
 	Relation.AsOfTick = Tick;
+	Relation.BeliefTick = Tick;
 
 	// First impression (§4.2): the believer's idea of the subject's archetype, leaning toward itself by
 	// π. The subject's true position is never read. One stationary draw starts the noise.
@@ -2097,6 +2118,18 @@ void FNarrativeCampaign::FlushNotifications()
 	{
 		OnDuelChanged.Broadcast(Notice.Duel, Notice.bStarted);
 	}
+	TArray<FSubmissionNotice> SubmissionChanges = MoveTemp(SubmissionNotices);
+	SubmissionNotices.Reset();
+	for (const FSubmissionNotice& Notice : SubmissionChanges)
+	{
+		OnSubmissionChanged.Broadcast(Notice.Submission, Notice.bBegan);
+	}
+	TArray<FPredictionNotice> Predictions = MoveTemp(PredictionNotices);
+	PredictionNotices.Reset();
+	for (const FPredictionNotice& Notice : Predictions)
+	{
+		OnPrediction.Broadcast(Notice.Observer, Notice.Prediction);
+	}
 	for (const FTellNotice& Notice : Tells)
 	{
 		switch (Notice.Kind)
@@ -2263,8 +2296,8 @@ const FNarrativeRelation* FNarrativeCampaign::FindRelation(const FNarrativeEntit
 	return Mind ? Mind->Relations.Find(Subject) : nullptr;
 }
 
-bool FNarrativeCampaign::ReadBelief(const FNarrativeEntityId& Observer, const FNarrativeEntityId& Subject, const FNarrativeMask& Axes,
-	TArray<double>& OutMean, TArray<double>& OutVariance, ENarrativeBeliefSource* OutSource) const
+bool FNarrativeCampaign::ReadFirstImpression(const FNarrativeEntityId& Observer, const FNarrativeEntityId& Subject, const FNarrativeMask& Axes,
+	TArray<double>& OutMean, TArray<double>& OutVariance) const
 {
 	OutMean.Reset();
 	OutVariance.Reset();
@@ -2273,17 +2306,6 @@ bool FNarrativeCampaign::ReadBelief(const FNarrativeEntityId& Observer, const FN
 	if (!Self || !SubjectRecord)
 	{
 		return false;
-	}
-
-	if (Observer == Subject)
-	{
-		Axes.Gather(Self->Position, OutMean);
-		OutVariance.SetNumZeroed(OutMean.Num());
-		if (OutSource)
-		{
-			*OutSource = ENarrativeBeliefSource::Self;
-		}
-		return true;
 	}
 
 	// The first impression EnsureRelation would form, read without caching the archetype belief:
@@ -2315,6 +2337,34 @@ bool FNarrativeCampaign::ReadBelief(const FNarrativeEntityId& Observer, const FN
 	const TConstArrayView<double> StereotypeView(StereotypeOnAxes);
 	NarrativeMath::FirstImpressionMean(SelfOnAxes, Stereotype ? &StereotypeView : nullptr, Sheet.PriorSelfWeight, OutMean);
 	OutVariance.Init(FMath::Square(static_cast<double>(Sheet.PriorSpread)), Axes.Num());
+	return true;
+}
+
+bool FNarrativeCampaign::ReadBelief(const FNarrativeEntityId& Observer, const FNarrativeEntityId& Subject, const FNarrativeMask& Axes,
+	TArray<double>& OutMean, TArray<double>& OutVariance, ENarrativeBeliefSource* OutSource) const
+{
+	OutMean.Reset();
+	OutVariance.Reset();
+	const FNarrativeEntityRecord* Self = Entities.Find(Observer);
+	const FNarrativeEntityRecord* SubjectRecord = Entities.Find(Subject);
+	if (!Self || !SubjectRecord)
+	{
+		return false;
+	}
+
+	if (Observer == Subject)
+	{
+		Axes.Gather(Self->Position, OutMean);
+		OutVariance.SetNumZeroed(OutMean.Num());
+		if (OutSource)
+		{
+			*OutSource = ENarrativeBeliefSource::Self;
+		}
+		return true;
+	}
+
+	const FNarrativeMind* Mind = Minds.Find(Observer);
+	ReadFirstImpression(Observer, Subject, Axes, OutMean, OutVariance);
 
 	// What the relation holds overrides it, axis by axis.
 	const FNarrativeRelation* Relation = Mind ? Mind->Relations.Find(Subject) : nullptr;
@@ -2503,6 +2553,16 @@ uint32 FNarrativeCampaign::ComputeStateHash(bool bIncludeClockDebt) const
 		}
 	}
 
+	// Who is on its knees, and to whom: it decides who may harm whom, and what a killing means.
+	for (const FNarrativeEntityId& Loser : SortedKeys(Submissions))
+	{
+		WriteStructText(Archive, Submissions.FindChecked(Loser));
+	}
+	for (const FNarrativeSubmission& Mercy : Mercies)
+	{
+		WriteStructText(Archive, Mercy);
+	}
+
 	// Roots and their accounts, by id: what every mind knows happened decides which cards it may say (TDD §7 Root).
 	{
 		TArray<uint64> RootIds;
@@ -2621,6 +2681,9 @@ uint32 FNarrativeCampaign::ComputeStateHash(bool bIncludeClockDebt) const
 			int32 Flips = Relation.Flips;
 			Archive << SubjectGuid << Regard << RegardTick << NoiseTick << NoiseIndex << Decisions << Affinity << Stance << AsOf << Revision
 				<< bDecided << Created << Touched << Flips;
+			int64 BeliefTick = Relation.BeliefTick;
+			int32 Observations = Relation.Observations;
+			Archive << BeliefTick << Observations;
 			WriteStructText(Archive, Relation.Tell);
 			WriteVector(Archive, Relation.Mean);
 			WriteVector(Archive, Relation.Variance);
@@ -2708,6 +2771,7 @@ bool FNarrativeCampaign::FixtureSetBelief(const FNarrativeEntityId& Observer, co
 		Relation->Variance.SetCoordinate(Axis, static_cast<float>(Variance));
 	}
 	Relation->PriorMean = Relation->Mean;
+	Relation->BeliefTick = FMath::Max(Relation->BeliefTick, Clock.GetFrontier());
 	if (!Relation->bDecided)
 	{
 		Relation->Affinity = ComputeAffinity(*Mind, *Relation, 0.0, Relation->Parts);

@@ -39,7 +39,7 @@ enum class ENarrativeOutcomePolicy : uint8
 {
 	/** From the card's mechanic tag: GiveItem a gift, Recruit a recruit, RequestItem an item request, Duel a duel, EndDuel a
 	 * duel called off, Quest a quest handed over, Reason a fight ended by reasoning, Claim a claim about a deed, SeeWares a
-	 * vendor asked to show its wares, EndDialog a
+	 * vendor asked to show its wares, Spare a mercy, EndDialog a
 	 * farewell, else a line. */
 	Auto,
 	/** The line carries the deed, as every card without a mechanic does. */
@@ -85,6 +85,11 @@ enum class ENarrativeOutcomePolicy : uint8
 	 * what it knows of the speaker and how it feels about them. The line carries its own J like any line.
 	 */
 	SeeWares,
+	/**
+	 * Lets an addressee who has submitted to the speaker's side go (TDD Pattern 16). Legal only while they are on their
+	 * knees to it. The line carries J = 0: the mercy itself is the deed, valued once for the submission.
+	 */
+	Spare,
 };
 
 /**
@@ -159,6 +164,25 @@ struct NARRATIVEENGINE_API FNarrativeRepertoire
 	bool Grants(const UNarrativeDialogDef& Card) const;
 };
 
+/** How a character shows that someone did what it didn't expect (TDD Pattern 14). Presentation: it moves no regard. */
+USTRUCT(BlueprintType)
+struct NARRATIVEENGINE_API FNarrativeSurpriseBand
+{
+	GENERATED_BODY()
+
+	/** ΔS, in nats: how much likelier than its own prediction's average the act would have had to be. 1 is odd, 3 is startling. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Surprise", meta = (ClampMin = "0"))
+	float Threshold = 1.5f;
+
+	/** The ability that plays the reaction, activated by tag on the character's ability system. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Surprise", meta = (Categories = "Ability"))
+	FGameplayTag AbilityTag;
+
+	/** An optional line barked with it. Barks are presentation, never deeds. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Surprise")
+	TSoftObjectPtr<UNarrativeDialogDef> Bark;
+};
+
 /**
  * How a character reads others and holds a stance (spec §13.2; TDD Patterns 12, 16, 18). Stance
  * parameters are per-character data, never constants: a calibrated character's sheet may differ
@@ -230,6 +254,39 @@ struct NARRATIVEENGINE_API FNarrativeMindSheet
 	 *  say: the relevance term of the choice rule (§3.2). 0 speaks only its own mind; the spec default is 0.5. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mind|Dialog", meta = (ClampMin = "0"))
 	float Attentiveness = 0.5f;
+
+	/** ε: the share of others' own choices this character puts down to nothing in particular (spec §4.3). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mind|Learning", meta = (ClampMin = "0.001", ClampMax = "1"))
+	float Lapse = 0.02f;
+
+	/** ε for what someone says under the player's direction: players pick for reasons of their own (TDD Pattern 15). It
+	 *  discounts what a choice says about the speaker, never the harm or kindness done. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mind|Learning", meta = (ClampMin = "0.001", ClampMax = "1"))
+	float PlayerLapse = 0.15f;
+
+	/** Variance a belief gains per game second without evidence, until it is as unsure as a first impression. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mind|Learning", meta = (ClampMin = "0"))
+	float BeliefDrift = 0.002f;
+
+	/** How it shows surprise: the band with the highest threshold the surprise reaches. None: it doesn't. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mind|Learning", meta = (TitleProperty = "Threshold"))
+	TArray<FNarrativeSurpriseBand> SurpriseBands;
+
+	/** Game seconds after a reaction before the next. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mind|Learning", meta = (ClampMin = "0", Units = "s"))
+	float SurpriseCooldown = 20.f;
+
+	/** The band a surprise of DeltaSurprise falls in, or null. */
+	const FNarrativeSurpriseBand* FindSurpriseBand(double DeltaSurprise) const;
+
+	/** Beaten to this share of its health or below by one blow or many, it gives up the fight and kneels; a killing blow leaves
+	 *  it there too (TDD Pattern 16). Its victor may spare it or finish it. 0: it never submits. Never in the player's party. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mind|Submission", meta = (ClampMin = "0", ClampMax = "1"))
+	float SubmitBelowHealth = 0.f;
+
+	/** Game seconds it stays down waiting on its victor. Left alone that long, it was spared. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mind|Submission", meta = (ClampMin = "0.1", Units = "s"))
+	float SubmitDuration = 15.f;
 
 	/** How long the warning before a social strike plays when no tell ability can (TDD Pattern 17). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mind|Tell", meta = (ClampMin = "0", Units = "s"))

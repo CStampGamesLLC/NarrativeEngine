@@ -13,7 +13,8 @@ namespace
 	/* 5: dialog pairs carry the once-per-addressee cards said. */
 	/* 6 (B0-G to I): dialog pairs carry their last line's deed and named doer; events use envelope 2. */
 	/* 7 (B0): places, doors and scheduled work; events use envelope 3. */
-	constexpr int32 CheckpointVersion = 7;
+	/* 8 (P2): submissions; relations carry what they learned; events use envelope 4. */
+	constexpr int32 CheckpointVersion = 9;
 	constexpr int32 MaxRecords = 1000000;
 	struct FCheckpointReader : FMemoryReader
 	{
@@ -87,7 +88,7 @@ namespace
 		}
 	}
 
-	/* Each envelope only added fields an older fact never needed: what it is about (2), how word of it travels (3). */
+	/* Each envelope only added fields an older fact never needed: what it is about (2), how word of it travels (3), how it was chosen (4). */
 	void UpgradeEnvelopes(TArray<FNarrativeEvent>& Pending)
 	{
 		for (FNarrativeEvent& Fact : Pending)
@@ -157,7 +158,7 @@ void FNarrativeCampaign::SerializeCheckpoint(FArchive& Ar)
 			Ar << Tick;
 			TArray<FNarrativeEvent>& Pending = Ingress.FindOrAdd(Tick);
 			Events(Ar, Pending);
-			if (Version < 7)
+			if (Version < 8)
 			{
 				UpgradeEnvelopes(Pending);
 			}
@@ -282,6 +283,49 @@ void FNarrativeCampaign::SerializeCheckpoint(FArchive& Ar)
 			Record(Ar, Work);
 		}
 	}
+
+	// Who has given up a fight, and to whom.
+	if (Version >= 8)
+	{
+		Records(Ar, Submissions);
+	}
+	else if (Ar.IsLoading())
+	{
+		Submissions.Reset();
+	}
+
+	// Who was spared, and by whom. Version 8 kept them among the submissions.
+	if (Version >= 9)
+	{
+		const int32 NumMercies = Count(Ar, Mercies.Num());
+		if (Ar.IsLoading())
+		{
+			Mercies.SetNum(NumMercies);
+		}
+		for (FNarrativeSubmission& Mercy : Mercies)
+		{
+			if (Ar.IsError())
+			{
+				break;
+			}
+
+			Record(Ar, Mercy);
+		}
+	}
+	else if (Ar.IsLoading())
+	{
+		Mercies.Reset();
+		for (auto It = Submissions.CreateIterator(); It; ++It)
+		{
+			if (It->Value.IsActive())
+			{
+				continue;
+			}
+
+			Mercies.Add(It->Value);
+			It.RemoveCurrent();
+		}
+	}
 }
 
 bool FNarrativeCampaign::ExportCheckpoint(TArray<uint8>& Bytes, uint64* OutCheckpointId) const
@@ -376,6 +420,24 @@ bool FNarrativeCampaign::ImportCheckpoint(const TArray<uint8>& Bytes, FString& E
 			return false;
 		}
 	}
+	for (const auto& Pair : Candidate.Submissions)
+	{
+		const bool bKnown = Candidate.Entities.Contains(Pair.Key) && Candidate.Entities.Contains(Pair.Value.Victor);
+		if (!bKnown || Pair.Key != Pair.Value.Loser || !Pair.Value.IsActive())
+		{
+			Error = TEXT("Campaign checkpoint holds an invalid submission.");
+			return false;
+		}
+	}
+	for (const FNarrativeSubmission& Mercy : Candidate.Mercies)
+	{
+		const bool bKnown = Candidate.Entities.Contains(Mercy.Loser) && Candidate.Entities.Contains(Mercy.Victor);
+		if (!bKnown || Mercy.End != ENarrativeSubmissionEnd::Spared)
+		{
+			Error = TEXT("Campaign checkpoint holds an invalid mercy.");
+			return false;
+		}
+	}
 	for (const auto& Pair : Candidate.Roots)
 	{
 		for (const FNarrativeAccount& Account : Pair.Value.Accounts)
@@ -426,6 +488,8 @@ bool FNarrativeCampaign::ImportCheckpoint(const TArray<uint8>& Bytes, FString& E
 	Roots = MoveTemp(Candidate.Roots);
 	RebuildRootIndex();
 	Party = MoveTemp(Candidate.Party);
+	Submissions = MoveTemp(Candidate.Submissions);
+	Mercies = MoveTemp(Candidate.Mercies);
 	PlaceGraph = MoveTemp(Candidate.PlaceGraph);
 	ClosedDoors = MoveTemp(Candidate.ClosedDoors);
 	TellSecond = Candidate.TellSecond;
@@ -437,6 +501,8 @@ bool FNarrativeCampaign::ImportCheckpoint(const TArray<uint8>& Bytes, FString& E
 	ScheduleMissingWork();
 	PartyNotices.Reset();
 	DuelNotices.Reset();
+	PredictionNotices.Reset();
+	SubmissionNotices.Reset();
 	// A tell against a member whose world warning was seen before the save plays again before anyone strikes (Pattern 21).
 	for (TPair<FNarrativeEntityId, FNarrativeMind>& Mind : Minds)
 	{

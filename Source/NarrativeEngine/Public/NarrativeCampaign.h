@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "NarrativeCatalog.h"
 #include "NarrativeChoice.h"
 #include "NarrativeClock.h"
 #include "NarrativeEvent.h"
@@ -9,6 +10,7 @@
 #include "NarrativeParty.h"
 #include "NarrativePlaces.h"
 #include "NarrativeRoot.h"
+#include "NarrativeSubmission.h"
 #include "NarrativeWord.h"
 
 class UNarrativeEntityDef;
@@ -23,6 +25,11 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FOnNarrativeEventCommitted, const FNarrative
 DECLARE_MULTICAST_DELEGATE_ThreeParams(FOnNarrativePartyChanged, const FNarrativeEntityId& /*Member*/, bool /*bJoined*/, ENarrativeDepartureReason /*Reason*/);
 /* A duel began (bStarted) or ended (its End says why). */
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnNarrativeDuelChanged, const FNarrativeDuel& /*Duel*/, bool /*bStarted*/);
+
+/* Someone's choice was predicted, and learned from as far as it counts (TDD Pattern 14). Not sent for what the observer has no account of. */
+DECLARE_MULTICAST_DELEGATE_TwoParams(FOnNarrativePrediction, const FNarrativeEntityId& /*Observer*/, const FNarrativePredictionRecord& /*Prediction*/);
+/* Someone submitted (bBegan), or it is over (its End says how). */
+DECLARE_MULTICAST_DELEGATE_TwoParams(FOnNarrativeSubmissionChanged, const FNarrativeSubmission& /*Submission*/, bool /*bBegan*/);
 
 /** Where FNarrativeCampaign::ReadBelief's answer came from. */
 enum class ENarrativeBeliefSource : uint8
@@ -75,6 +82,11 @@ struct NARRATIVEENGINE_API FNarrativeCampaignStats
 	int64 Decisions = 0;
 	int64 Valuations = 0;
 	int64 DuplicateValuations = 0;
+	/* Choices a mind predicted, beliefs updated, updates that needed the second stage, and ones kept out for bad numbers. */
+	int64 Predictions = 0;
+	int64 BeliefUpdates = 0;
+	int64 SecondStages = 0;
+	int32 FailedUpdates = 0;
 	/* Conversation beats advanced (TDD Pattern 27), and beats refused because a producer still held a tick. */
 	int64 Beats = 0;
 	int64 HeldBeats = 0;
@@ -513,6 +525,49 @@ public:
 	float GetDuelHarmScale() const { return DuelHarmScale; }
 #pragma endregion
 
+#pragma region Learning
+	/** What characters may say, by what anyone knows: the menu a listener weighs each line against. */
+	void SetChoiceCatalog(const FNarrativeChoiceCatalog& InCatalog);
+
+	void SetLearningSettings(const FNarrativeLearningSettings& InSettings) { Learning = InSettings; }
+	const FNarrativeLearningSettings& GetLearningSettings() const { return Learning; }
+
+	/** The axes anything in the catalog is about, in the order beliefs are updated on. */
+	const FNarrativeMask& GetCatalogAxes() const { return CatalogAxes; }
+
+	/**
+	 * What Observer supposes Actor chose from when it spoke to Addressee: the cards its kind may say, and what they would
+	 * be worth to an actor who sees Addressee as a first meeting would. OutCards names each wording. False without one.
+	 */
+	bool SupposeOpportunity(const FNarrativeEntityId& Observer, const FNarrativeEntityId& Actor, const FNarrativeEntityId& Addressee,
+		NarrativeLearning::FOpportunity& OutOpportunity, TArray<FName>& OutCards) const;
+#pragma endregion
+
+#pragma region Submission
+	/**
+	 * Loser, beaten by Victor, gives up the fight (TDD Pattern 16). False when either is unknown or dead, they are one, or
+	 * Loser has submitted already.
+	 */
+	bool Submit(const FNarrativeEntityId& Loser, const FNarrativeEntityId& Victor);
+
+	/** It is over, one way or another; a mercy stays on record until it is broken. False when Loser hadn't submitted. */
+	bool EndSubmission(const FNarrativeEntityId& Loser, ENarrativeSubmissionEnd End);
+
+	/** Loser's submission, or null when it is on no one's mercy. */
+	const FNarrativeSubmission* FindSubmission(const FNarrativeEntityId& Loser) const;
+
+	/** Whether a mercy stands between the two: one spared the other, or a fellow party member of theirs did. */
+	bool IsMercyBetween(const FNarrativeEntityId& A, const FNarrativeEntityId& B) const;
+
+	/** The latest mercy standing between the two, or null. */
+	const FNarrativeSubmission* FindMercy(const FNarrativeEntityId& A, const FNarrativeEntityId& B) const;
+
+	/** One of the two struck the other again: no mercy between them protects anyone any more. */
+	void BreakMercyBetween(const FNarrativeEntityId& A, const FNarrativeEntityId& B);
+	const TMap<FNarrativeEntityId, FNarrativeSubmission>& GetSubmissions() const { return Submissions; }
+	const TArray<FNarrativeSubmission>& GetMercies() const { return Mercies; }
+#pragma endregion
+
 #pragma region Game hooks (threat)
 	/** Source threatens Observer until UntilTick: pinned so long. Every new threat fact extends it. */
 	void PinThreat(const FNarrativeEntityId& Observer, const FNarrativeEntityId& Source, int64 UntilTick);
@@ -547,6 +602,8 @@ public:
 	FOnNarrativeEventCommitted OnEventCommitted;
 	FOnNarrativePartyChanged OnPartyChanged;
 	FOnNarrativeDuelChanged OnDuelChanged;
+	FOnNarrativePrediction OnPrediction;
+	FOnNarrativeSubmissionChanged OnSubmissionChanged;
 
 private:
 	void SerializeCheckpoint(FArchive& Archive);
@@ -556,6 +613,33 @@ private:
 	void CommitTick(int64 Tick, int32& InOutDecisions);
 	void CommitLayer(int64 Tick, TArrayView<FNarrativeEvent> Facts);
 	void ApplyWorldConsequences(int64 Tick, const FNarrativeEvent& Fact);
+
+	/* One choice as one observer saw it, waiting for the layer's other evidence about the same actor. */
+	struct FObservedChoice
+	{
+		NarrativeLearning::FOpportunity Opportunity;
+		int32 Outcome = 0;
+		double Weight = 1.0;
+		double Lapse = 0.02;
+		bool bOffered = false;
+		uint64 EventId = 0;
+		FString Label;
+	};
+	struct FBeliefBatch
+	{
+		FNarrativeEntityId Observer;
+		FNarrativeEntityId Actor;
+		TArray<FObservedChoice> Choices;
+	};
+	/** Adds what each perceiver of Fact can tell about its actor from it. Nothing when it wasn't chosen by a rule they model. */
+	void GatherEvidence(int64 Tick, const FNarrativeEvent& Fact, TArray<FBeliefBatch>& Batches);
+	/** Everything one observer saw of one actor in this layer, as one update of the belief it held before any of it. */
+	void ApplyEvidence(int64 Tick, const FBeliefBatch& Batch);
+	/** Brings Relation's variance to Tick: an old belief grows less sure, up to a first impression's spread. */
+	void AgeBelief(const FNarrativeMind& Mind, FNarrativeRelation& Relation, int64 Tick) const;
+	/** What meeting Subject would make Observer believe of it on Axes (§4.2). False when either is unknown. Nothing is created. */
+	bool ReadFirstImpression(const FNarrativeEntityId& Observer, const FNarrativeEntityId& Subject, const FNarrativeMask& Axes,
+		TArray<double>& OutMean, TArray<double>& OutVariance) const;
 	/** Remembers Fact as a root, with an account for each living mind that took part in it or perceived it. */
 	void FormRoot(int64 Tick, const FNarrativeEvent& Fact);
 	/**
@@ -712,6 +796,21 @@ private:
 		bool bStarted = false;
 	};
 	TArray<FDuelNotice> DuelNotices;
+	struct FPredictionNotice
+	{
+		FNarrativeEntityId Observer;
+		FNarrativePredictionRecord Prediction;
+	};
+	TArray<FPredictionNotice> PredictionNotices;
+	struct FSubmissionNotice
+	{
+		FNarrativeSubmission Submission;
+		bool bBegan = false;
+	};
+	TArray<FSubmissionNotice> SubmissionNotices;
+
+	/* Mercy joins A and B: one spared the other, or a fellow party member of theirs did. */
+	bool Protects(const FNarrativeSubmission& Mercy, const FNarrativeEntityId& A, const FNarrativeEntityId& B) const;
 	bool bPumping = false;
 
 	FNarrativePartyRecord Party;
@@ -722,6 +821,19 @@ private:
 	TFunction<void(FNarrativeEvent&)> WitnessResolver;
 	/* Configuration, not truth: the game sets it from db.Narrative.Duel.HarmScale. */
 	float DuelHarmScale = 0.f;
+	/* Configuration, not truth (SetChoiceCatalog, SetLearningSettings). CatalogSlots places each card's mask in CatalogAxes. */
+	FNarrativeChoiceCatalog Catalog;
+	FNarrativeMask CatalogAxes;
+	TArray<TArray<int32>> CatalogSlots;
+	TArray<TArray<double>> CatalogLocations;
+	FNarrativeLearningSettings Learning;
+
+	/* Who has given up a fight, by who. Saved and hashed. */
+	TMap<FNarrativeEntityId, FNarrativeSubmission> Submissions;
+	/* Submissions that ended in mercy, oldest first, one per loser and victor. Whoever was spared may submit to someone
+	 * else, and that ends none of these. Saved and hashed. */
+	TArray<FNarrativeSubmission> Mercies;
+
 	/* The paused-conversation beat being committed, if any (AdvanceBeat). */
 	const FNarrativeBeatContext* CurrentBeat = nullptr;
 

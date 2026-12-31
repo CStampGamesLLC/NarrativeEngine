@@ -17,6 +17,18 @@ enum class ENarrativeOrigin : uint8
 	Forced,
 };
 
+/** How an act was chosen, which is what makes it evidence of where its actor stands (TDD Pattern 12). */
+UENUM()
+enum class ENarrativeSelection : uint8
+{
+	/* Not chosen by a rule an observer models: scripted, forced, an ability's own line. No positional evidence. */
+	None,
+	/* The character's own choice among everything it could say (NarrativeChoice::Reply). */
+	Choice,
+	/* Picked from the hand the Offer dealt: the player's words. */
+	Offer,
+};
+
 /** Whether a blow was a sanctioned duel blow (FNarrativeDuel), as ruled by whoever saw it struck. */
 UENUM()
 enum class ENarrativeSanction : uint8
@@ -66,6 +78,8 @@ enum class ENarrativeEventKind : uint8
 	 * it set out (SentTick). No deed itself: its listener values the deed it tells of, once, by the report's weight.
 	 */
 	Report,
+	/* Instigator let Target live, who had submitted to them (TDD Pattern 16): h = +1. Finishing them is a Death. */
+	Mercy,
 };
 
 UENUM()
@@ -137,8 +151,9 @@ struct NARRATIVEENGINE_API FNarrativeEvent
 {
 	GENERATED_BODY()
 
-	static constexpr int32 SchemaVersion = 3;
+	static constexpr int32 SchemaVersion = 4;
 
+	/* 4 (P2): Selection. A pending fact written earlier loads as None: it teaches no one anything. */
 	/* 3 (B0): Hops, ToPlace, SentTick and Salience. */
 	/* 2 (B0-G): AboutRoot, NamedDoer and NamedGroup. A pending fact written as 1 loads with none (it was about no deed). */
 	/* The envelope layout this record was written in; the commit refuses any other (TDD §6). */
@@ -216,6 +231,9 @@ struct NARRATIVEENGINE_API FNarrativeEvent
 
 	UPROPERTY()
 	ENarrativeOutcome Outcome = ENarrativeOutcome::Completed;
+
+	UPROPERTY()
+	ENarrativeSelection Selection = ENarrativeSelection::None;
 
 	/*
 	 * A blow's duel ruling, made when it was struck, so the world's answer to it (threat) and its valuation agree. A duel
