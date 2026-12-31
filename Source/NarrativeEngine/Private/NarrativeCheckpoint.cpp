@@ -14,7 +14,8 @@ namespace
 	/* 6 (B0-G to I): dialog pairs carry their last line's deed and named doer; events use envelope 2. */
 	/* 7 (B0): places, doors and scheduled work; events use envelope 3. */
 	/* 8 (P2): submissions; relations carry what they learned; events use envelope 4. */
-	constexpr int32 CheckpointVersion = 9;
+	/* 9: separate mercies. 10: committed ids in canonical inclusive runs. 11: which completions may be forgotten, oldest first. */
+	constexpr int32 CheckpointVersion = 11;
 	constexpr int32 MaxRecords = 1000000;
 	struct FCheckpointReader : FMemoryReader
 	{
@@ -172,7 +173,45 @@ void FNarrativeCampaign::SerializeCheckpoint(FArchive& Ar)
 			Events(Ar, Entry.Value);
 		}
 	}
-	Ar << CommittedEventIds << Completions;
+	if (Version < 10)
+	{
+		TSet<uint64> Legacy;
+		Ar << Legacy;
+		TArray<uint64> Ordered = Legacy.Array();
+		Ordered.Sort();
+		for (uint64 Id : Ordered) { CommittedEventIds.Add(Id); }
+	}
+	else
+	{
+		const int32 NumRuns = Count(Ar, CommittedEventIds.GetRuns().Num());
+		for (int32 Index = 0; Index < NumRuns && !Ar.IsError(); ++Index)
+		{
+			FNarrativeCommittedIds::FRun Run{};
+			if (Ar.IsSaving()) { Run = CommittedEventIds.GetRuns()[Index]; }
+			Ar << Run.First << Run.Last;
+			if (Ar.IsLoading())
+			{
+				const auto Producer = static_cast<ENarrativeProducer>(Run.Last >> 56);
+				constexpr uint64 Mask = 0x00FFFFFFFFFFFFFFull;
+				if (!FNarrativeClock::IsValidProducer(Producer) || (Run.First >> 56) != (Run.Last >> 56)
+					|| !(Run.First & Mask) || (Run.Last & Mask) > Clock.GetSequence(Producer)
+					|| !CommittedEventIds.Append(Run.First, Run.Last))
+				{
+					Ar.SetError();
+				}
+			}
+		}
+	}
+	Ar << Completions;
+	if (Version >= 11)
+	{
+		Ar << CompletionOrder;
+	}
+	else if (Ar.IsLoading())
+	{
+		// An older save doesn't say which were named by their producer: it keeps them all, and only what comes after is bounded.
+		CompletionOrder.Reset();
+	}
 	Events(Ar, RecentEvents);
 
 	const int32 PairCount = Count(Ar, DialogPairs.Num());
@@ -378,8 +417,28 @@ bool FNarrativeCampaign::ImportCheckpoint(const TArray<uint8>& Bytes, FString& E
 			return false;
 		}
 	}
-	for (const auto& Pair : Candidate.Minds)
+	for (uint64 Key : Candidate.CompletionOrder)
 	{
+		if (!Candidate.Completions.Contains(Key))
+		{
+			Error = TEXT("Campaign checkpoint orders a completion it doesn't hold.");
+			return false;
+		}
+	}
+	for (auto& Pair : Candidate.Minds)
+	{
+		FNarrativeMind& Units = Pair.Value;
+		if (Units.ValuedOrder.IsEmpty())
+		{
+			// Saved before units were ordered. Any order does: only units nothing can bring back are ever forgotten.
+			Units.ValuedOrder = Units.ValuedUnits.Array();
+			Units.ValuedOrder.Sort();
+		}
+		if (Units.ValuedOrder.Num() != Units.ValuedUnits.Num() || Units.ValuedOrder.ContainsByPredicate([&Units](uint64 Unit) { return !Units.ValuedUnits.Contains(Unit); }))
+		{
+			Error = TEXT("Campaign checkpoint holds an invalid valuation ledger.");
+			return false;
+		}
 		if (!Candidate.Entities.Contains(Pair.Key) || Pair.Key != Pair.Value.Observer || Pair.Value.IntervalTicks <= 0)
 		{
 			Error = TEXT("Campaign checkpoint contains an invalid mind.");
@@ -483,6 +542,7 @@ bool FNarrativeCampaign::ImportCheckpoint(const TArray<uint8>& Bytes, FString& E
 	Ingress = MoveTemp(Candidate.Ingress);
 	CommittedEventIds = MoveTemp(Candidate.CommittedEventIds);
 	Completions = MoveTemp(Candidate.Completions);
+	CompletionOrder = MoveTemp(Candidate.CompletionOrder);
 	RecentEvents = MoveTemp(Candidate.RecentEvents);
 	DialogPairs = MoveTemp(Candidate.DialogPairs);
 	Roots = MoveTemp(Candidate.Roots);

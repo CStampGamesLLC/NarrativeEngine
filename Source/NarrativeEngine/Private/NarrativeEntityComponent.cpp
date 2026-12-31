@@ -79,29 +79,39 @@ FNarrativeEntityId UNarrativeEntityComponent::ResolveEntityId(FNarrativeStore& S
 	return Store.Campaign.AllocateRuntimeId();
 }
 
-void UNarrativeEntityComponent::RestoreIdentity(const FNarrativeEntityId& Id)
+bool UNarrativeEntityComponent::RestoreIdentity(const FNarrativeEntityId& Id)
 {
 	if (!Id.IsValid())
 	{
-		return;
+		return false;
 	}
-	PersistentSpawnId = Id.Guid;
 	if (!HasBegunPlay())
 	{
-		return;
+		PersistentSpawnId = Id.Guid;
+		return true;
 	}
-	if (auto* Store = UNarrativeStoreSubsystem::Find(this))
+
+	FNarrativeStore* Store = UNarrativeStoreSubsystem::Find(this);
+	if (!Store)
 	{
-		Store->Views.Unbind(EntityId, *GetOwner());
-		if (Store->Views.Bind(Id, *GetOwner()))
-		{
-			EntityId = Id;
-			if (EntityDef.IsValid())
-			{
-				Store->Campaign.RegisterEntity(Id, *EntityDef);
-			}
-		}
+		return false;
 	}
+
+	// Bind checks for conflicts before removing the previous mapping.
+	if (!Store->Views.Bind(Id, *GetOwner()))
+	{
+		UE_LOG(LogNarrativeTrace, Error, TEXT("%s can't be restored as narrative entity %s: %s already shows it. It stays %s."), *GetOwner()->GetPathName(),
+			*Id.ToString(), *GetPathNameSafe(Store->Views.FindView(Id)), *EntityId.ToString());
+		return false;
+	}
+
+	PersistentSpawnId = Id.Guid;
+	EntityId = Id;
+	if (EntityDef.IsValid())
+	{
+		Store->Campaign.RegisterEntity(Id, *EntityDef);
+	}
+	return true;
 }
 
 void UNarrativeEntityComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)

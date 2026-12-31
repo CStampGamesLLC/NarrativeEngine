@@ -514,13 +514,13 @@ void FNarrativeCampaign::ReconcileReport(int64 Tick, FNarrativeEvent& Report, do
 		Report.Hops, OutWeight, LexToString(Report.ClaimResult));
 }
 
-bool FNarrativeCampaign::MakeRetoldDeed(const FNarrativeEvent& Report, FNarrativeEvent& OutDeed) const
+bool FNarrativeCampaign::MakeRetoldDeed(const FNarrativeEvent& Said, FNarrativeEvent& OutDeed) const
 {
-	// Only an account that now blames who the report does moves regard; doubted word moves none.
-	const bool bTaken = Report.ClaimResult == ENarrativeClaimResult::Told || Report.ClaimResult == ENarrativeClaimResult::Believed
-		|| Report.ClaimResult == ENarrativeClaimResult::Confirmed;
-	const FNarrativeRoot* Root = Roots.Find(Report.AboutRoot);
-	if (!bTaken || !Root || !Report.NamedDoer.IsValid())
+	// Only an account that now blames who the word does moves regard; doubted word moves none.
+	const bool bTaken = Said.ClaimResult == ENarrativeClaimResult::Told || Said.ClaimResult == ENarrativeClaimResult::Believed
+		|| Said.ClaimResult == ENarrativeClaimResult::Confirmed;
+	const FNarrativeRoot* Root = Roots.Find(Said.AboutRoot);
+	if (!bTaken || !Root || !Said.NamedDoer.IsValid())
 	{
 		return false;
 	}
@@ -531,10 +531,10 @@ bool FNarrativeCampaign::MakeRetoldDeed(const FNarrativeEvent& Report, FNarrativ
 		return false;
 	}
 
-	OutDeed = Report;
+	OutDeed = Said;
 	OutDeed.Kind = Payload.Kind;
 	OutDeed.Origin = Payload.Origin;
-	OutDeed.Instigator = Report.NamedDoer;
+	OutDeed.Instigator = Said.NamedDoer;
 	OutDeed.Target = Payload.Target;
 	OutDeed.Location = Payload.Location;
 	OutDeed.Mask = Payload.Mask;
@@ -547,7 +547,7 @@ bool FNarrativeCampaign::MakeRetoldDeed(const FNarrativeEvent& Report, FNarrativ
 	// Felt by its listener alone: left empty, it would be the deed's own participants.
 	OutDeed.Recipients.Reset();
 	FNarrativeRecipient& Listener = OutDeed.Recipients.AddDefaulted_GetRef();
-	Listener.Id = Report.Target;
+	Listener.Id = Said.Target;
 	Listener.Channel = ENarrativeChannel::Addressed;
 	return true;
 }

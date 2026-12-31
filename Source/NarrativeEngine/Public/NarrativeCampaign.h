@@ -4,6 +4,7 @@
 #include "NarrativeCatalog.h"
 #include "NarrativeChoice.h"
 #include "NarrativeClock.h"
+#include "NarrativeCommittedIds.h"
 #include "NarrativeEvent.h"
 #include "NarrativeIds.h"
 #include "NarrativeMind.h"
@@ -219,11 +220,15 @@ public:
 	/** Whether this completion key was already submitted, and its EventId if so. */
 	uint64 FindCompletion(uint64 CompletionKey) const;
 
+	/** How many activation completions a retry can always count on. Up to twice as many are held. */
+	static constexpr int32 RecentCompletions = 4096;
+	int32 GetCompletionCount() const { return Completions.Num(); }
+
 	/** Game time passed: the world's dilated delta. */
 	void Advance(double GameDeltaSeconds) { Clock.Advance(GameDeltaSeconds); }
 
 	/**
-	 * Commits every sealed tick, up to a budget of decisions. A budget may delay work, never skip it:
+	 * Commits whole sealed ticks, yielding once either work ticks or decisions reach the budget. A budget may delay work, never skip it:
 	 * what's left stays as lag. Returns the decisions made. Listeners hear about stance changes, tells
 	 * and committed events after the pump, never mid-commit.
 	 */
@@ -645,8 +650,9 @@ private:
 	/**
 	 * Weighs a claim against its listener's own account (TDD B0-I, D16) before it commits, and makes Claim what it turned
 	 * out to be: a caught lie a Deception, an accepted admission a Confession, anything else no deed. Never reads the truth.
+	 * OutWeight is what the speaker's word is worth to the listener.
 	 */
-	void ReconcileClaim(int64 Tick, FNarrativeEvent& Claim);
+	void ReconcileClaim(int64 Tick, FNarrativeEvent& Claim, double& OutWeight);
 	/** A report arrives: its listener's account is formed, confirmed, revised or stands. OutWeight is what the word is worth to them. */
 	void ReconcileReport(int64 Tick, FNarrativeEvent& Report, double& OutWeight);
 	/**
@@ -654,8 +660,10 @@ private:
 	 * disagreement with what they saw is Caught. Never reads the truth.
 	 */
 	ENarrativeClaimResult WeighWord(int64 Tick, const FNarrativeMind& Listener, FNarrativeRoot& Root, const FNarrativeTestimony& Said);
-	/** The deed Report tells of, as its listener values it: done by whom they were told. False when it moves them no further. */
-	bool MakeRetoldDeed(const FNarrativeEvent& Report, FNarrativeEvent& OutDeed) const;
+	/** The deed Said, a report or a claim, tells of, as its listener values it: done by whom they were told. False when it moves them no further. */
+	bool MakeRetoldDeed(const FNarrativeEvent& Said, FNarrativeEvent& OutDeed) const;
+	/** Forgets the valued units nothing can bring back, but for the newest. */
+	void ForgetSpentUnits(FNarrativeMind& Mind) const;
 
 	/** Everything due at Tick. */
 	void RunScheduledWork(int64 Tick);
@@ -758,9 +766,11 @@ private:
 
 	/* Facts waiting for their tick to seal, by occurrence tick. */
 	TMap<int64, TArray<FNarrativeEvent>> Ingress;
-	TSet<uint64> CommittedEventIds;
+	FNarrativeCommittedIds CommittedEventIds;
 	/* Every completion key submitted, with the EventId it got: the once-only ledger for events. */
 	TMap<uint64, uint64> Completions;
+	/* The completion keys derived from an activation, oldest first. Ids never repeat, so one this far back has no retry left. */
+	TArray<uint64> CompletionOrder;
 
 	/* Relations a commit in progress has touched, as (observer, subject): eviction never takes them mid-batch. */
 	TSet<TPair<FNarrativeEntityId, FNarrativeEntityId>> Reserved;

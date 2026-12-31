@@ -420,6 +420,17 @@ struct NARRATIVEENGINE_API FNarrativeMind
 	UPROPERTY()
 	TSet<uint64> ValuedUnits;
 
+	/* The newest units kept whether or not anything could bring them back. */
+	static constexpr int32 RecentUnits = 1024;
+
+	/* ValuedUnits, oldest first: what FNarrativeCampaign::ForgetSpentUnits forgets by. */
+	UPROPERTY()
+	TArray<uint64> ValuedOrder;
+
+	/* RecentUnits' worth of units the last sweep left: the next runs once there is another. */
+	UPROPERTY()
+	int32 ValuedSweeps = 0;
+
 	/* The last valuations, newest last. */
 	UPROPERTY()
 	TArray<FNarrativeValuationRecord> RecentValuations;

@@ -21,6 +21,10 @@ namespace
 #pragma region Views
 bool FNarrativeViewRegistry::Bind(const FNarrativeEntityId& Id, AActor& View)
 {
+	if (!Id.IsValid())
+	{
+		return false;
+	}
 	if (const TWeakObjectPtr<AActor>* Bound = ByEntity.Find(Id); Bound && Bound->IsValid() && Bound->Get() != &View)
 	{
 		return false;
@@ -43,7 +47,10 @@ void FNarrativeViewRegistry::Unbind(const FNarrativeEntityId& Id, const AActor& 
 	{
 		ByEntity.Remove(Id);
 	}
-	ByActor.Remove(&View);
+	if (const FNarrativeEntityId* Current = ByActor.Find(&View); Current && *Current == Id)
+	{
+		ByActor.Remove(&View);
+	}
 	++Generation;
 }
 

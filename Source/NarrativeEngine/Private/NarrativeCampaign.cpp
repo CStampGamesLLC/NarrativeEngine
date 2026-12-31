@@ -234,6 +234,7 @@ void FNarrativeCampaign::Reset(uint64 Seed)
 	Ingress.Reset();
 	CommittedEventIds.Reset();
 	Completions.Reset();
+	CompletionOrder.Reset();
 	Reserved.Reset();
 	RecentEvents.Reset();
 	StanceNotices.Reset();
@@ -771,7 +772,7 @@ ENarrativeClaimResult FNarrativeCampaign::WeighWord(int64 Tick, const FNarrative
 	return Result;
 }
 
-void FNarrativeCampaign::ReconcileClaim(int64 Tick, FNarrativeEvent& Claim)
+void FNarrativeCampaign::ReconcileClaim(int64 Tick, FNarrativeEvent& Claim, double& OutWeight)
 {
 	const FNarrativeEntityId Listener = Claim.Target;
 	const bool bToSelf = Listener == Claim.Instigator;
@@ -798,7 +799,8 @@ void FNarrativeCampaign::ReconcileClaim(int64 Tick, FNarrativeEvent& Claim)
 	Claim.Hops = 1;
 	FNarrativeTestimony Said = FNarrativeTestimony::FromWords(Claim, Tick);
 	Said.bDenial = !Said.NamesDoer();
-	Said.Confidence = static_cast<float>(ReadReportWeight(Listener, Claim.Instigator, Claim.Hops));
+	OutWeight = ReadReportWeight(Listener, Claim.Instigator, Claim.Hops);
+	Said.Confidence = static_cast<float>(OutWeight);
 	Said.Salience = static_cast<float>(DeedSalience(*Root));
 	const FNarrativeAccount* Spoken = Root->FindAccount(Claim.Instigator);
 	if (Spoken)
@@ -1073,7 +1075,22 @@ bool FNarrativeCampaign::AdvanceBeat(double Seconds, FString* OutHeldBy, const F
 		}
 	}
 
+	const int64 Before = Clock.GetHorizon();
 	Clock.Advance(FMath::Max(0.0, Seconds));
+	// Conversation advances thought while the physical threat timer is paused.
+	// Carry the exact clock increment, including fractional ticks and infinite pins.
+	const int64 Elapsed = Clock.GetHorizon() - Before;
+	for (auto& Observer : Minds)
+	{
+		for (auto& Entry : Observer.Value.Pins)
+		{
+			int64& Deadline = Entry.Value.ThreatUntilTick;
+			if (Deadline >= Before)
+			{
+				Deadline += FMath::Min(Elapsed, MAX_int64 - Deadline);
+			}
+		}
+	}
 	{
 		// The decisions this beat seals know which beat it is: a betrayal's grace counts only the party's own lines.
 		TGuardValue<const FNarrativeBeatContext*> BeatScope(CurrentBeat, Beat);
@@ -1087,7 +1104,14 @@ bool FNarrativeCampaign::AdvanceBeat(double Seconds, FString* OutHeldBy, const F
 #pragma region Entities
 FNarrativeEntityId FNarrativeCampaign::AllocateRuntimeId()
 {
-	return FNarrativeEntityId::FromCounter(Header.IdNamespace, Header.NextRuntimeId++);
+	// Reset and importing older saves can register surviving views ahead of the saved counter.
+	FNarrativeEntityId Id;
+	do
+	{
+		Id = FNarrativeEntityId::FromCounter(Header.IdNamespace, Header.NextRuntimeId++);
+	}
+	while (Entities.Contains(Id));
+	return Id;
 }
 
 FNarrativeEntityRecord* FNarrativeCampaign::RegisterEntity(const FNarrativeEntityId& Id, const UNarrativeEntityDef& Def)
@@ -1244,6 +1268,8 @@ uint64 FNarrativeCampaign::SubmitFact(FNarrativeEvent Fact, ENarrativeProducer P
 
 	// Once-only events (TDD Pattern 11): the same completion reported twice is one event.
 	Fact.Producer = static_cast<uint8>(Producer);
+	// A key its producer names holds for good: a victim dies once. One derived from an activation only has to outlast a retry.
+	const bool bNamedKey = Fact.CompletionKey != 0;
 	// A warning replayed after a load (Pattern 21) is a new completion of the same tell: salted with the load's checkpoint,
 	// so the saved ledger doesn't absorb it, while a repeat within this session still is.
 	if (Fact.Kind == ENarrativeEventKind::WarningSeen && Fact.CompletionKey == 0)
@@ -1299,6 +1325,19 @@ uint64 FNarrativeCampaign::SubmitFact(FNarrativeEvent Fact, ENarrativeProducer P
 	if (CompletionKey != 0)
 	{
 		Completions.Add(CompletionKey, EventId);
+		if (!bNamedKey)
+		{
+			CompletionOrder.Add(CompletionKey);
+			// Half at a time: the shift is paid for by the facts that filled it.
+			if (CompletionOrder.Num() >= 2 * RecentCompletions)
+			{
+				for (int32 Index = 0; Index < RecentCompletions; ++Index)
+				{
+					Completions.Remove(CompletionOrder[Index]);
+				}
+				CompletionOrder.RemoveAt(0, RecentCompletions);
+			}
+		}
 	}
 	Ingress.FindOrAdd(Fact.OccurrenceTick).Add(MoveTemp(Fact));
 	return EventId;
@@ -1326,7 +1365,10 @@ int32 FNarrativeCampaign::Pump(int32 DecisionBudget)
 
 	int32 Decisions = 0;
 	const int64 Sealed = Clock.GetSealedThrough();
-	while (Clock.GetFrontier() < Sealed && Decisions < DecisionBudget)
+	// Idle minds and facts can consume work without producing any relationship decisions.
+	// Yield only between complete ticks so a causal layer is never split.
+	int32 TicksLeft = DecisionBudget;
+	while (Clock.GetFrontier() < Sealed && Decisions < DecisionBudget && TicksLeft > 0)
 	{
 		// Jump straight to the next tick with work: an ingress fact, scheduled work or a scheduled decision.
 		int64 NextWork = ScheduledWork.IsEmpty() ? TNumericLimits<int64>::Max() : ScheduledWork.HeapTop().DueTick;
@@ -1345,6 +1387,7 @@ int32 FNarrativeCampaign::Pump(int32 DecisionBudget)
 			break;
 		}
 
+		--TicksLeft;
 		CommitTick(NextWork, Decisions);
 		Clock.CommitThrough(NextWork);
 	}
@@ -1428,18 +1471,20 @@ void FNarrativeCampaign::CommitLayer(int64 Tick, TArrayView<FNarrativeEvent> Fac
 		}
 		CommittedEventIds.Add(Fact.EventId);
 		++Stats.CommittedEvents;
-		if (Fact.Kind == ENarrativeEventKind::Claim)
+		// What the word is worth to its listener, for the deed it tells of. The act of telling is worth itself.
+		double WordWeight = 1.0;
+		const bool bClaim = Fact.Kind == ENarrativeEventKind::Claim;
+		if (bClaim)
 		{
 			// Its line committed in an earlier layer. What the claim is, if a deed at all, depends on what its listener knows.
-			ReconcileClaim(Tick, Fact);
+			ReconcileClaim(Tick, Fact, WordWeight);
 		}
 
-		double Weight = 1.0;
 		FNarrativeEvent Retold;
 		const bool bReport = Fact.Kind == ENarrativeEventKind::Report;
 		if (bReport)
 		{
-			ReconcileReport(Tick, Fact, Weight);
+			ReconcileReport(Tick, Fact, WordWeight);
 		}
 
 		ApplyWorldConsequences(Tick, Fact);
@@ -1448,122 +1493,144 @@ void FNarrativeCampaign::CommitLayer(int64 Tick, TArrayView<FNarrativeEvent> Fac
 		GatherEvidence(Tick, Fact, BeliefBatches);
 
 		// Word of a deed is worth what the deed is, to one who took it, by the report's weight (Pattern 23): valued through the
-		// deed's own unit, so whoever saw it or heard it before isn't moved again (MD7).
-		const bool bRetold = bReport && MakeRetoldDeed(Fact, Retold);
-		const FNarrativeEvent& Deed = bRetold ? Retold : Fact;
-		if (!Deed.IsDeed())
+		// deed's own unit, so whoever saw it or heard it before isn't moved again (MD7). A claim taken in conversation is the
+		// same word, and the only one that arrives in a preset where word doesn't travel. An admission is two things: the act
+		// of owning up, and the deed its listener now knows the speaker did.
+		const bool bRetold = (bReport || bClaim) && MakeRetoldDeed(Fact, Retold);
+		struct FValued
 		{
-			continue;
+			const FNarrativeEvent* Deed;
+			double Weight;
+		};
+		TArray<FValued, TInlineAllocator<2>> Valued;
+		if (Fact.IsDeed())
+		{
+			Valued.Add({&Fact, 1.0});
+		}
+		if (bRetold && Retold.IsDeed())
+		{
+			Valued.Add({&Retold, WordWeight});
 		}
 
-		// A blow struck inside a duel between the two is sanctioned: it moves regard only at the duel scale, for everyone.
-		// The producer's ruling, made as it was struck, stands; without one, the duel's window at its occurrence decides.
-		const bool bBlow = (Deed.Kind == ENarrativeEventKind::Attack || Deed.Kind == ENarrativeEventKind::AttackAttempt) && Deed.Target.IsValid();
-		const bool bSanctioned = bBlow && (Deed.Sanction == ENarrativeSanction::Unruled
-			? IsSanctioned(Deed.Instigator, Deed.Target, Deed.OccurrenceTick)
-			: Deed.Sanction == ENarrativeSanction::Sanctioned);
+		for (const FValued& Entry : Valued)
+		{
+			const FNarrativeEvent& Deed = *Entry.Deed;
+			const double Weight = Entry.Weight;
 
-		// (2) Gather each recipient's observation, freezing care at the committed affinities.
-		TArray<FNarrativeEntityId, TInlineAllocator<8>> Witnesses;
-		if (Deed.Recipients.IsEmpty())
-		{
-			Witnesses.Add(Deed.Instigator);
-			if (Deed.Target.IsValid())
+			// A blow struck inside a duel between the two is sanctioned: it moves regard only at the duel scale, for everyone.
+			// The producer's ruling, made as it was struck, stands; without one, the duel's window at its occurrence decides.
+			const bool bBlow = (Deed.Kind == ENarrativeEventKind::Attack || Deed.Kind == ENarrativeEventKind::AttackAttempt) && Deed.Target.IsValid();
+			const bool bSanctioned = bBlow && (Deed.Sanction == ENarrativeSanction::Unruled
+				? IsSanctioned(Deed.Instigator, Deed.Target, Deed.OccurrenceTick)
+				: Deed.Sanction == ENarrativeSanction::Sanctioned);
+
+			// (2) Gather each recipient's observation, freezing care at the committed affinities.
+			TArray<FNarrativeEntityId, TInlineAllocator<8>> Witnesses;
+			if (Deed.Recipients.IsEmpty())
 			{
-				Witnesses.AddUnique(Deed.Target);
-			}
-		}
-		else
-		{
-			for (const FNarrativeRecipient& Recipient : Deed.Recipients)
-			{
-				if (!Entities.Contains(Recipient.Id))
+				Witnesses.Add(Deed.Instigator);
+				if (Deed.Target.IsValid())
 				{
-					++Stats.UnknownRecipients;
-					UE_LOG(LogNarrativeTrace, Verbose, TEXT("Fact %llu (%s): recipient %s is unknown; skipped."), Deed.EventId, *Deed.Label, *Recipient.Id.ToShortString());
+					Witnesses.AddUnique(Deed.Target);
+				}
+			}
+			else
+			{
+				for (const FNarrativeRecipient& Recipient : Deed.Recipients)
+				{
+					if (!Entities.Contains(Recipient.Id))
+					{
+						++Stats.UnknownRecipients;
+						UE_LOG(LogNarrativeTrace, Verbose, TEXT("Fact %llu (%s): recipient %s is unknown; skipped."), Deed.EventId, *Deed.Label, *Recipient.Id.ToShortString());
+						continue;
+					}
+					// Seeing the result creates an account, but cannot spend the valuation
+					// unit against an unknown actor. A claim or report they believe supplies it (MakeRetoldDeed).
+					if (Recipient.bPerceivedDoer)
+					{
+						Witnesses.AddUnique(Recipient.Id);
+					}
+				}
+			}
+			Witnesses.Sort();
+
+			for (const FNarrativeEntityId& Witness : Witnesses)
+			{
+				FNarrativeMind* Mind = Minds.Find(Witness);
+				const FNarrativeEntityRecord* WitnessRecord = Entities.Find(Witness);
+				// A mind keeps no ledger of its own deeds, and the dead keep none at all.
+				if (!Mind || Witness == Deed.Instigator || !WitnessRecord || WitnessRecord->LifeState == ENarrativeLifeState::Dead)
+				{
 					continue;
 				}
-				Witnesses.AddUnique(Recipient.Id);
-			}
-		}
-		Witnesses.Sort();
 
-		for (const FNarrativeEntityId& Witness : Witnesses)
-		{
-			FNarrativeMind* Mind = Minds.Find(Witness);
-			const FNarrativeEntityRecord* WitnessRecord = Entities.Find(Witness);
-			// A mind keeps no ledger of its own deeds, and the dead keep none at all.
-			if (!Mind || Witness == Deed.Instigator || !WitnessRecord || WitnessRecord->LifeState == ENarrativeLifeState::Dead)
-			{
-				continue;
-			}
-
-			// Valued already, or gathered already in this batch: once per observer per unit.
-			const bool bInBatch = Batches.ContainsByPredicate([&](const FPairBatch& Candidate)
-			{
-				return Candidate.Observer == Witness && Candidate.Records.ContainsByPredicate([&](const FNarrativeValuationRecord& Record)
+				// Valued already, or gathered already in this batch: once per observer per unit.
+				const bool bInBatch = Batches.ContainsByPredicate([&](const FPairBatch& Candidate)
 				{
-					return Record.ValuationUnitId == Deed.ValuationUnitId;
+					return Candidate.Observer == Witness && Candidate.Records.ContainsByPredicate([&](const FNarrativeValuationRecord& Record)
+					{
+						return Record.ValuationUnitId == Deed.ValuationUnitId;
+					});
 				});
-			});
-			if (bInBatch || Mind->ValuedUnits.Contains(Deed.ValuationUnitId))
-			{
-				++Stats.DuplicateValuations;
-				continue;
-			}
-
-			// The deed's own relation first: the one that must exist for anything to be valued.
-			FNarrativeRelation* InstigatorRelation = EnsureRelation(*Mind, Deed.Instigator, Tick);
-			if (!InstigatorRelation)
-			{
-				// Refused for capacity, or not an individual: the unit stays unvalued for this mind, so nothing is consumed silently.
-				continue;
-			}
-			Reserve(Witness, Deed.Instigator);
-
-			double Care = 0.0;
-			if (Deed.Target == Witness)
-			{
-				Care = 1.0;
-			}
-			else if (Deed.Target.IsValid())
-			{
-				// Care reads the witness's committed affinity of the target, or its first impression if
-				// the target is new; never the truth. An optional relation: without room, care is 0.
-				if (const FNarrativeRelation* TargetRelation = EnsureRelation(*Mind, Deed.Target, Tick, /*bRequired*/ false))
+				if (bInBatch || Mind->ValuedUnits.Contains(Deed.ValuationUnitId))
 				{
-					Reserve(Witness, Deed.Target);
-					Care = FMath::Clamp(TargetRelation->Affinity, -1.0, 1.0);
+					++Stats.DuplicateValuations;
+					continue;
 				}
+
+				// The deed's own relation first: the one that must exist for anything to be valued.
+				FNarrativeRelation* InstigatorRelation = EnsureRelation(*Mind, Deed.Instigator, Tick);
+				if (!InstigatorRelation)
+				{
+					// Refused for capacity, or not an individual: the unit stays unvalued for this mind, so nothing is consumed silently.
+					continue;
+				}
+				Reserve(Witness, Deed.Instigator);
+
+				double Care = 0.0;
+				if (Deed.Target == Witness)
+				{
+					Care = 1.0;
+				}
+				else if (Deed.Target.IsValid())
+				{
+					// Care reads the witness's committed affinity of the target, or its first impression if
+					// the target is new; never the truth. An optional relation: without room, care is 0.
+					if (const FNarrativeRelation* TargetRelation = EnsureRelation(*Mind, Deed.Target, Tick, /*bRequired*/ false))
+					{
+						Reserve(Witness, Deed.Target);
+						Care = FMath::Clamp(TargetRelation->Affinity, -1.0, 1.0);
+					}
+				}
+
+				const double Approval = ApprovalOf(*Mind, Deed);
+				const double TargetMass = Deed.Target.IsValid() ? FMath::Max(1.0, static_cast<double>(Deed.TargetMass)) : 1.0;
+				const double Delta = NarrativeMath::RegardDelta(Deed.Strength, Deed.Stance, Care, Approval, TargetMass, Weight) * (bSanctioned ? DuelHarmScale : 1.0);
+
+				FPairBatch* Batch = Batches.FindByPredicate([&](const FPairBatch& Candidate)
+				{
+					return Candidate.Observer == Witness && Candidate.Instigator == Deed.Instigator;
+				});
+				if (!Batch)
+				{
+					Batch = &Batches.AddDefaulted_GetRef();
+					Batch->Observer = Witness;
+					Batch->Instigator = Deed.Instigator;
+				}
+				Batch->Sum += Delta;
+
+				FNarrativeValuationRecord& Record = Batch->Records.AddDefaulted_GetRef();
+				Record.EventId = Deed.EventId;
+				Record.ValuationUnitId = Deed.ValuationUnitId;
+				Record.Tick = Tick;
+				Record.Instigator = Deed.Instigator;
+				Record.Target = Deed.Target;
+				Record.Label = bSanctioned ? Deed.Label + TEXT(" (in a duel)") : Deed.Label;
+				Record.Care = Care;
+				Record.Approval = Approval;
+				Record.TargetMass = TargetMass;
+				Record.RegardDelta = Delta;
 			}
-
-			const double Approval = ApprovalOf(*Mind, Deed);
-			const double TargetMass = Deed.Target.IsValid() ? FMath::Max(1.0, static_cast<double>(Deed.TargetMass)) : 1.0;
-			const double Delta = NarrativeMath::RegardDelta(Deed.Strength, Deed.Stance, Care, Approval, TargetMass, Weight) * (bSanctioned ? DuelHarmScale : 1.0);
-
-			FPairBatch* Batch = Batches.FindByPredicate([&](const FPairBatch& Candidate)
-			{
-				return Candidate.Observer == Witness && Candidate.Instigator == Deed.Instigator;
-			});
-			if (!Batch)
-			{
-				Batch = &Batches.AddDefaulted_GetRef();
-				Batch->Observer = Witness;
-				Batch->Instigator = Deed.Instigator;
-			}
-			Batch->Sum += Delta;
-
-			FNarrativeValuationRecord& Record = Batch->Records.AddDefaulted_GetRef();
-			Record.EventId = Deed.EventId;
-			Record.ValuationUnitId = Deed.ValuationUnitId;
-			Record.Tick = Tick;
-			Record.Instigator = Deed.Instigator;
-			Record.Target = Deed.Target;
-			Record.Label = bSanctioned ? Deed.Label + TEXT(" (in a duel)") : Deed.Label;
-			Record.Care = Care;
-			Record.Approval = Approval;
-			Record.TargetMass = TargetMass;
-			Record.RegardDelta = Delta;
 		}
 	}
 
@@ -1593,6 +1660,7 @@ void FNarrativeCampaign::CommitLayer(int64 Tick, TArrayView<FNarrativeEvent> Fac
 		for (FNarrativeValuationRecord& Record : Batch.Records)
 		{
 			Mind.ValuedUnits.Add(Record.ValuationUnitId);
+			Mind.ValuedOrder.Add(Record.ValuationUnitId);
 			++Stats.Valuations;
 			Record.RegardBefore = Before;
 			Record.RegardAfter = After;
@@ -1605,8 +1673,52 @@ void FNarrativeCampaign::CommitLayer(int64 Tick, TArrayView<FNarrativeEvent> Fac
 		{
 			Mind.RecentValuations.RemoveAt(0, Mind.RecentValuations.Num() - FNarrativeMind::MaxValuationRecords);
 		}
+		ForgetSpentUnits(Mind);
 	}
 	Reserved.Reset();
+}
+
+void FNarrativeCampaign::ForgetSpentUnits(FNarrativeMind& Mind) const
+{
+	// Once per RecentUnits added, so the sweep is paid for however many the campaign still needs.
+	constexpr int32 Recent = FNarrativeMind::RecentUnits;
+	const int32 Num = Mind.ValuedOrder.Num();
+	if (Num <= Recent || Num / Recent == Mind.ValuedSweeps)
+	{
+		return;
+	}
+
+	// A unit comes back only by word of a remembered deed, or as another ending of a surrender.
+	TSet<uint64> Returning;
+	for (const TPair<uint64, FNarrativeRoot>& Pair : Roots)
+	{
+		Returning.Add(Pair.Value.Payload.ValuationUnitId);
+	}
+	for (const TPair<FNarrativeEntityId, FNarrativeSubmission>& Pair : Submissions)
+	{
+		Returning.Add(Pair.Value.GetValuationUnitId());
+	}
+	for (const FNarrativeSubmission& Mercy : Mercies)
+	{
+		Returning.Add(Mercy.GetValuationUnitId());
+	}
+
+	TArray<uint64> Kept;
+	Kept.Reserve(Num);
+	for (int32 Index = 0; Index < Num; ++Index)
+	{
+		const uint64 Unit = Mind.ValuedOrder[Index];
+		if (Index >= Num - Recent || Returning.Contains(Unit))
+		{
+			Kept.Add(Unit);
+		}
+		else
+		{
+			Mind.ValuedUnits.Remove(Unit);
+		}
+	}
+	Mind.ValuedOrder = MoveTemp(Kept);
+	Mind.ValuedSweeps = Mind.ValuedOrder.Num() / Recent;
 }
 
 void FNarrativeCampaign::ApplyWorldConsequences(int64 Tick, const FNarrativeEvent& Fact)
@@ -2454,8 +2566,12 @@ uint32 FNarrativeCampaign::ComputeStateHash(bool bIncludeClockDebt) const
 			}
 		}
 
-		TArray<uint64> Committed = Sorted(CommittedEventIds);
-		Archive << Committed;
+		int32 RunCount = CommittedEventIds.GetRuns().Num();
+		Archive << RunCount;
+		for (auto Run : CommittedEventIds.GetRuns())
+		{
+			Archive << Run.First << Run.Last;
+		}
 
 		TArray<uint64> Keys;
 		Completions.GetKeys(Keys);
