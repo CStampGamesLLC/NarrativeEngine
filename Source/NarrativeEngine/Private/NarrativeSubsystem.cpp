@@ -81,6 +81,7 @@ void UNarrativeDataSubsystem::RegisterNarrativeAssets(FAssetRegistryModule& Asse
 	{
 		PinAsset(Cast<UNarrativeDataAsset>(Path.ResolveObject()));
 	}
+	++CatalogRevision;
 }
 
 void UNarrativeDataSubsystem::RegisterAsset(UNarrativeDataAsset* InAsset)
@@ -105,6 +106,7 @@ void UNarrativeDataSubsystem::RegisterAsset(UNarrativeDataAsset* InAsset)
 	if (bFiled)
 	{
 		PinAsset(InAsset);
+		++CatalogRevision;
 	}
 }
 
@@ -129,6 +131,10 @@ bool UNarrativeDataSubsystem::UnregisterAsset(const UNarrativeDataAsset* InAsset
 	for (auto It = NamedAssetCache.CreateIterator(); It; ++It)
 	{
 		if (It.Value() == InAsset) { It.RemoveCurrent(); }
+	}
+	if (bFiled)
+	{
+		++CatalogRevision;
 	}
 	return bFiled;
 }

@@ -32,6 +32,8 @@ public:
 	 */
 	NARRATIVEENGINE_API bool UnregisterAsset(const UNarrativeDataAsset* InAsset);
 
+	uint64 GetCatalogRevision() const { return CatalogRevision; }
+
 	void OnAssetRegistryReady();
 	void InitializeNarrativeAssetData();
 	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
@@ -65,8 +67,6 @@ public:
 	/** Load a narrative asset and pin it against GC. Safe to call multiple times for the same asset. */
 	void PinAsset(UNarrativeDataAsset* InAsset);
 
-	TMultiMap<uint32, FAssetData> NarrativeAssetData;
-
 	/** Strong-ref cache that prevents GC from collecting loaded narrative assets. */
 	UPROPERTY()
 	TArray<TObjectPtr<UNarrativeDataAsset>> LoadedNarrativeAssets;
@@ -75,7 +75,11 @@ public:
 	UPROPERTY()
 	TMap<FName, TObjectPtr<UNarrativeDataAsset>> NamedAssetCache;
 
-	static int NumBasisVectors; 
+	static int NumBasisVectors;
+
+private:
+	TMultiMap<uint32, FAssetData> NarrativeAssetData;
+	uint64 CatalogRevision = 0;
 };
 
 /* Common base for all narrative data table records */
