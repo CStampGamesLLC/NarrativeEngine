@@ -596,6 +596,7 @@ TConstArrayView<FNarrativeMechanic> FNarrativeMechanic::All()
 		{TEXT("Claim"), P::Claim, nullptr, TEXT("claim"), true},
 		{TEXT("SeeWares"), P::SeeWares, TEXT("Dialog.Family.SeeWares"), TEXT("see wares")},
 		{TEXT("Spare"), P::Spare, TEXT("Dialog.Family.Spare"), TEXT("spare")},
+		{TEXT("Feed"), P::Feed, TEXT("Dialog.Family.Item.Feed"), TEXT("feed")},
 		{TEXT("EndDialog"), P::Farewell, TEXT("Dialog.Family.Depart"), TEXT("farewell")},
 	};
 	return Mechanics;

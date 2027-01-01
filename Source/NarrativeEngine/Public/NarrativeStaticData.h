@@ -39,7 +39,7 @@ enum class ENarrativeOutcomePolicy : uint8
 {
 	/** From the card's mechanic tag: GiveItem a gift, Recruit a recruit, RequestItem an item request, Duel a duel, EndDuel a
 	 * duel called off, Quest a quest handed over, Reason a fight ended by reasoning, Claim a claim about a deed, SeeWares a
-	 * vendor asked to show its wares, Spare a mercy, EndDialog a
+	 * vendor asked to show its wares, Spare a mercy, Feed a meal for an animal, EndDialog a
 	 * farewell, else a line. */
 	Auto,
 	/** The line carries the deed, as every card without a mechanic does. */
@@ -90,6 +90,11 @@ enum class ENarrativeOutcomePolicy : uint8
 	 * knees to it. The line carries J = 0: the mercy itself is the deed, valued once for the submission.
 	 */
 	Spare,
+	/**
+	 * Feeds an animal the item the card names. Legal only toward one that can be tamed, and only with something it eats.
+	 * The line carries J = 0: the meal is the deed, worth what the animal's own taming says.
+	 */
+	Feed,
 };
 
 /**
