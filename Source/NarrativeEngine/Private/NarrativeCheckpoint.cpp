@@ -469,15 +469,19 @@ bool FNarrativeCampaign::ImportCheckpoint(const TArray<uint8>& Bytes, FString& E
 			return false;
 		}
 	}
+	TSet<uint64> DuelIds;
 	for (const FNarrativeDuel& Duel : Candidate.Party.Duels)
 	{
-		// An ended duel may outlive a member's departure, but one still fought is between two members.
+		// An ended duel may outlive a member's departure, but one still fought is between two members, or under a code.
 		if (!Candidate.Entities.Contains(Duel.Challenger) || !Candidate.Entities.Contains(Duel.Challenged) || Duel.Challenger == Duel.Challenged
-			|| (Duel.IsActive() && !Candidate.AreCoMembers(Duel.Challenger, Duel.Challenged)))
+			|| (Duel.DuelId == 0 && !Duel.CodePath.IsEmpty())
+			|| Duel.DuelId > Candidate.Header.LastActivationId || (Duel.DuelId && DuelIds.Contains(Duel.DuelId))
+			|| (Duel.IsActive() && Duel.CodePath.IsEmpty() && !Candidate.AreCoMembers(Duel.Challenger, Duel.Challenged)))
 		{
 			Error = TEXT("Campaign checkpoint's party holds an invalid duel.");
 			return false;
 		}
+		DuelIds.Add(Duel.DuelId);
 	}
 	for (const auto& Pair : Candidate.Submissions)
 	{

@@ -510,10 +510,11 @@ public:
 	/**
 	 * Sanctioned combat between two members (see FNarrativeDuel): begins now, at the horizon. False when they aren't both
 	 * living members or either is already fighting one. Asking whether they would is the game's (willingness, standing).
+	 * CodePath identifies the rules allowing a duel outside the party.
 	 */
-	bool StartDuel(const FNarrativeEntityId& Challenger, const FNarrativeEntityId& Challenged);
+	bool StartDuel(const FNarrativeEntityId& Challenger, const FNarrativeEntityId& Challenged, const FString& CodePath = FString());
 
-	/** Ends the duel Participant is fighting, through the tick in progress. Loser names who went down, for Downed. */
+	/** Ends the duel Participant is fighting, through the tick in progress. Loser names who lost it, for Downed, Yielded and Broken. */
 	bool EndDuel(const FNarrativeEntityId& Participant, ENarrativeDuelEnd Reason, const FNarrativeEntityId& Loser = FNarrativeEntityId());
 
 	/** The duel Participant is fighting now, or null. */

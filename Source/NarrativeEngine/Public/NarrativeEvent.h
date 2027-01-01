@@ -80,6 +80,8 @@ enum class ENarrativeEventKind : uint8
 	Report,
 	/* Instigator let Target live, who had submitted to them (TDD Pattern 16): h = +1. Finishing them is a Death. */
 	Mercy,
+	/* How a duel under a code came out: Instigator beat Target fairly (h = +1), or broke the code against it (h = -1). */
+	DuelOutcome,
 };
 
 UENUM()

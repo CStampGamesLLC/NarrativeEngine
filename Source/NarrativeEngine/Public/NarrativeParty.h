@@ -44,6 +44,10 @@ enum class ENarrativeDuelEnd : uint8
 	/* One of the two left the party. */
 	Departed,
 	Died,
+	/* One of the two gave in, still standing: Loser names who. */
+	Yielded,
+	/* One of the two broke the code it was fought under: Loser names who. */
+	Broken,
 };
 
 NARRATIVEENGINE_API const TCHAR* LexToString(ENarrativeDuelEnd End);
@@ -52,6 +56,7 @@ NARRATIVEENGINE_API const TCHAR* LexToString(ENarrativeDuelEnd End);
  * Sanctioned combat between two party members: a duel offered on a card and accepted. While it is fought the two may
  * harm each other, and the blows between them are valued at the campaign's duel scale (none, by default), so a bout is
  * nobody's grievance and nobody's betrayal. It ends when one of the two is downed, a card calls it off, or one leaves.
+ * Under a code of its own (an otter's), it may be fought with someone outside the party.
  *
  * An ended duel stays on record until every tick it covered has committed: a blow is judged by when it was struck, so
  * the one that downs the loser is still sanctioned when its fact commits after the duel ended.
@@ -79,9 +84,17 @@ struct NARRATIVEENGINE_API FNarrativeDuel
 	UPROPERTY()
 	ENarrativeDuelEnd End = ENarrativeDuelEnd::None;
 
-	/* Downed only: who went down. */
+	/* Downed, Yielded and Broken: who went down, gave in, or broke the code. */
 	UPROPERTY()
 	FNarrativeEntityId Loser;
+
+	/* Distinguishes rematches even within one horizon tick. */
+	UPROPERTY()
+	uint64 DuelId = 0;
+
+	/* Asset selected at acceptance. Empty for an ordinary party duel. */
+	UPROPERTY()
+	FString CodePath;
 
 	bool IsActive() const { return EndTick < 0; }
 	bool Involves(const FNarrativeEntityId& Id) const { return Id.IsValid() && (Id == Challenger || Id == Challenged); }

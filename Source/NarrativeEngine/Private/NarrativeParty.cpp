@@ -25,6 +25,8 @@ const TCHAR* LexToString(ENarrativeDuelEnd End)
 	case ENarrativeDuelEnd::Called: return TEXT("Called");
 	case ENarrativeDuelEnd::Departed: return TEXT("Departed");
 	case ENarrativeDuelEnd::Died: return TEXT("Died");
+	case ENarrativeDuelEnd::Yielded: return TEXT("Yielded");
+	case ENarrativeDuelEnd::Broken: return TEXT("Broken");
 	default: return TEXT("?");
 	}
 }
@@ -236,10 +238,11 @@ bool FNarrativeCampaign::IsSanctioned(const FNarrativeEntityId& A, const FNarrat
 	return Party.Duels.ContainsByPredicate([&](const FNarrativeDuel& Duel) { return Duel.Pairs(A, B) && Duel.Covers(Tick); });
 }
 
-bool FNarrativeCampaign::StartDuel(const FNarrativeEntityId& Challenger, const FNarrativeEntityId& Challenged)
+bool FNarrativeCampaign::StartDuel(const FNarrativeEntityId& Challenger, const FNarrativeEntityId& Challenged, const FString& CodePath)
 {
-	// Two living members, neither already fighting one.
-	if (!AreCoMembers(Challenger, Challenged) || FindDuel(Challenger) || FindDuel(Challenged))
+	// Two living members, or anyone under a code that allows it; neither already fighting one.
+	const bool bMayDuel = !CodePath.IsEmpty() ? Challenger != Challenged : AreCoMembers(Challenger, Challenged);
+	if (!bMayDuel || FindDuel(Challenger) || FindDuel(Challenged))
 	{
 		return false;
 	}
@@ -255,6 +258,8 @@ bool FNarrativeCampaign::StartDuel(const FNarrativeEntityId& Challenger, const F
 	FNarrativeDuel& Duel = Party.Duels.AddDefaulted_GetRef();
 	Duel.Challenger = Challenger;
 	Duel.Challenged = Challenged;
+	Duel.DuelId = AllocateActivationId();
+	Duel.CodePath = CodePath;
 	// The tick a blow struck now is stamped with.
 	Duel.StartTick = Clock.GetHorizon();
 	DuelNotices.Add({Duel, true});
@@ -277,7 +282,8 @@ bool FNarrativeCampaign::EndDuel(const FNarrativeEntityId& Participant, ENarrati
 	// Through the tick in progress: the blow that ended it was struck now, so it is still sanctioned.
 	Duel->EndTick = FMath::Max(Duel->StartTick, Clock.GetHorizon());
 	Duel->End = Reason;
-	Duel->Loser = Reason == ENarrativeDuelEnd::Downed && Duel->Involves(Loser) ? Loser : FNarrativeEntityId();
+	const bool bNamesLoser = Reason == ENarrativeDuelEnd::Downed || Reason == ENarrativeDuelEnd::Yielded || Reason == ENarrativeDuelEnd::Broken;
+	Duel->Loser = bNamesLoser && Duel->Involves(Loser) ? Loser : FNarrativeEntityId();
 	DuelNotices.Add({*Duel, false});
 	UE_LOG(LogNarrativeTrace, Log, TEXT("[%lld] The duel between %s and %s ends (%s%s%s)."), Duel->EndTick, *Duel->Challenger.ToShortString(),
 		*Duel->Challenged.ToShortString(), LexToString(Reason), Duel->Loser.IsValid() ? TEXT(": ") : TEXT(""),

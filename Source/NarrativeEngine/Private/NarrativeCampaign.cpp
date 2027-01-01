@@ -37,6 +37,7 @@ const TCHAR* LexToString(ENarrativeEventKind Kind)
 	case ENarrativeEventKind::Confession: return TEXT("Confession");
 	case ENarrativeEventKind::Report: return TEXT("Report");
 	case ENarrativeEventKind::Mercy: return TEXT("Mercy");
+	case ENarrativeEventKind::DuelOutcome: return TEXT("DuelOutcome");
 	default: return TEXT("?");
 	}
 }
@@ -2665,7 +2666,9 @@ uint32 FNarrativeCampaign::ComputeStateHash(bool bIncludeClockDebt) const
 			int64 StartTick = Duel.StartTick;
 			int64 EndTick = Duel.EndTick;
 			uint8 End = static_cast<uint8>(Duel.End);
-			Archive << Challenger << Challenged << Loser << StartTick << EndTick << End;
+			uint64 DuelId = Duel.DuelId;
+			FString CodePath = Duel.CodePath;
+			Archive << Challenger << Challenged << Loser << StartTick << EndTick << End << DuelId << CodePath;
 		}
 	}
 
