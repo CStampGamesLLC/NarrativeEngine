@@ -59,10 +59,11 @@ void UNarrativeDataSubsystem::RegisterNarrativeAssets(FAssetRegistryModule& Asse
 		AssetRegistryModule.Get().GetAssetsByClass(Type->GetClassPathName(), FoundAssets, true /* bSearchSubClasses */);
 		for (const FAssetData& FoundAsset : FoundAssets)
 		{
-			NarrativeAssetData.Add(GetTypeHash(Type), FoundAsset);
+			NarrativeAssetData.AddUnique(GetTypeHash(Type), FoundAsset);
 			Paths.AddUnique(FoundAsset.GetSoftObjectPath());
 		}
 	}
+	UE_LOG(LogNarrativeTrace, Log, TEXT("Narrative catalog: %d assets found."), Paths.Num());
 	if (Paths.IsEmpty())
 	{
 		return;
@@ -155,6 +156,12 @@ void UNarrativeDataSubsystem::InitializeNarrativeAssetData()
 	}
 
 	RegisterNarrativeAssets(AssetRegistryModule);
+	if (!GIsEditor)
+	{
+		// An uncooked game (-game) can get here before its scan has started: the registry is idle but knows few assets or
+		// none. File the rest when the scan ends, or cards and quests are missing for the whole session.
+		AssetRegistry.OnFilesLoaded().AddUObject(this, &UNarrativeDataSubsystem::OnAssetRegistryReady);
+	}
 }
 
 void UNarrativeDataSubsystem::Initialize(FSubsystemCollectionBase& Collection)

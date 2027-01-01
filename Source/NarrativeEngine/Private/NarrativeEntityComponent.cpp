@@ -30,6 +30,9 @@ void UNarrativeEntityComponent::BeginPlay()
 
 void UNarrativeEntityComponent::RegisterWithRuntime()
 {
+	// The data subsystem has normally loaded every definition by now. An uncooked game (-game) begins play before the
+	// asset scan that finds them ends, and an entity that registers without one is nobody for the rest of the session.
+	EntityDef.LoadSynchronous();
 	if (!ensureMsgf(EntityDef.IsValid(), TEXT("Actor: %s has a NarrativeEntity component, but it doesn't define and EntityDef binding"), *GetOwner()->GetName()))
 	{
 		return;
